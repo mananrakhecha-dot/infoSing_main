@@ -5,39 +5,118 @@ import { authApi } from '../api/auth';
 import toast from 'react-hot-toast';
 import { Layout } from '../components/Layout';
 import { IdentityBadge } from '../components/StatusBadge';
+import { Eye, EyeOff } from 'lucide-react';
+import { motion } from 'framer-motion';
 
-const identityDesc: Record<string, string> = {
-  NONE: 'No identity verification completed.',
-  SES:  'Standard Electronic Signature — email verified.',
-  AES:  'Advanced Electronic Signature — phone + ID verified.',
-};
+// ── Identity progress bar ────────────────────────────────────────────────────
+const LEVELS = [
+  { key: 'NONE', label: 'None',    color: 'bg-gray-300',   ring: 'ring-gray-200',   desc: 'Account created' },
+  { key: 'SES',  label: 'SES',     color: 'bg-blue-500',   ring: 'ring-blue-100',   desc: 'Email verified' },
+  { key: 'AES',  label: 'AES',     color: 'bg-brand-600',  ring: 'ring-brand-100',  desc: 'Phone + ID verified' },
+] as const;
 
-function EyeToggle({ show, onToggle }: { show: boolean; onToggle: () => void }) {
+function IdentityProgress({ level }: { level: string }) {
+  const currentIndex = LEVELS.findIndex(l => l.key === level);
   return (
-    <button type="button" onClick={onToggle} className="absolute inset-y-0 right-3 flex items-center text-gray-400 hover:text-gray-600 transition-colors">
-      {show ? (
-        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"/>
-        </svg>
-      ) : (
-        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
-        </svg>
-      )}
+    <div className="mt-4 pt-4 border-t border-gray-100">
+      <div className="flex items-center justify-between mb-2">
+        <span className="text-xs font-semibold text-gray-500">Identity Level</span>
+        <span className="text-xs text-gray-400">
+          {level === 'AES' ? 'Maximum assurance reached' : 'Upgrade available'}
+        </span>
+      </div>
+      <div className="flex items-center gap-0">
+        {LEVELS.map((l, i) => {
+          const done = i <= currentIndex;
+          const active = i === currentIndex;
+          return (
+            <React.Fragment key={l.key}>
+              <div className="flex flex-col items-center">
+                <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold ring-2 transition-all ${
+                  done ? `${l.color} text-white ${l.ring}` : 'bg-gray-100 text-gray-400 ring-gray-100'
+                } ${active ? 'scale-110 shadow-sm' : ''}`}>
+                  {done && i < currentIndex ? (
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7"/></svg>
+                  ) : (
+                    <span>{l.label[0]}</span>
+                  )}
+                </div>
+                <span className={`mt-1 text-[10px] font-semibold ${done ? (active ? 'text-brand-700' : 'text-gray-500') : 'text-gray-300'}`}>{l.label}</span>
+                <span className={`text-[9px] ${done ? 'text-gray-400' : 'text-gray-200'}`}>{l.desc}</span>
+              </div>
+              {i < LEVELS.length - 1 && (
+                <div className={`flex-1 h-0.5 mx-1 mb-6 transition-colors ${i < currentIndex ? 'bg-brand-300' : 'bg-gray-150'}`} style={{ backgroundColor: i < currentIndex ? undefined : '#e5e7eb' }}/>
+              )}
+            </React.Fragment>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ── Password strength bar ────────────────────────────────────────────────────
+function PasswordStrengthBar({ pw }: { pw: string }) {
+  if (!pw.length) return null;
+  const length  = pw.length >= 8;
+  const number  = /[0-9]/.test(pw);
+  const special = /[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(pw);
+  const met = [length, number, special].filter(Boolean).length;
+
+  const levels = [
+    { label: 'Weak',   bar: 'bg-red-400',   text: 'text-red-500',   hint: !length ? '8+ characters needed' : !number ? 'Add a number' : 'Add a special character' },
+    { label: 'Fair',   bar: 'bg-amber-400', text: 'text-amber-500', hint: !number ? 'Add a number' : 'Add a special character' },
+    { label: 'Strong', bar: 'bg-brand-500', text: 'text-brand-600', hint: 'All requirements met ✓' },
+  ];
+  const s = levels[met - 1] ?? levels[0];
+  const barWidths = ['w-1/3', 'w-2/3', 'w-full'];
+
+  return (
+    <div className="mt-2 space-y-1">
+      <div className="flex items-center gap-2.5">
+        <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden">
+          <div className={`h-full ${s.bar} rounded-full transition-all duration-300 ${barWidths[met - 1]}`}/>
+        </div>
+        <span className={`text-xs font-semibold w-12 text-right ${s.text}`}>{s.label}</span>
+      </div>
+      <p className="text-xs text-gray-400">{s.hint}</p>
+    </div>
+  );
+}
+
+// ── Eye toggle button ────────────────────────────────────────────────────────
+function EyeBtn({ show, onToggle }: { show: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" onClick={onToggle}
+      className="absolute inset-y-0 right-3 flex items-center text-gray-400 hover:text-gray-600 transition-colors">
+      {show ? <EyeOff className="w-4 h-4"/> : <Eye className="w-4 h-4"/>}
     </button>
   );
 }
 
+// ── Section card ─────────────────────────────────────────────────────────────
+function SectionCard({ title, subtitle, children }: { title: string; subtitle?: string; children: React.ReactNode }) {
+  return (
+    <div className="bg-white rounded-2xl border border-gray-100 shadow-card overflow-hidden">
+      <div className="px-6 py-4 border-b border-gray-50">
+        <h2 className="text-sm font-semibold text-gray-900">{title}</h2>
+        {subtitle && <p className="text-xs text-gray-400 mt-0.5">{subtitle}</p>}
+      </div>
+      <div className="p-6">{children}</div>
+    </div>
+  );
+}
+
+// ── Main ─────────────────────────────────────────────────────────────────────
 export function Profile() {
   const { user, refreshUser } = useAuth();
-  const [nameForm, setNameForm] = useState({ full_name: user?.full_name || '' });
+  const [nameForm, setNameForm]   = useState({ full_name: user?.full_name || '' });
   const [nameLoading, setNameLoading] = useState(false);
-  const [pwForm, setPwForm] = useState({ current: '', password: '', confirm: '' });
+  const [pwForm, setPwForm]       = useState({ current: '', password: '', confirm: '' });
   const [pwLoading, setPwLoading] = useState(false);
-  const [showCurrent, setShowCurrent] = useState(false);
-  const [showNew, setShowNew] = useState(false);
-  const [showConfirm, setShowConfirm] = useState(false);
+  const [showCurrent, setShowCurrent]   = useState(false);
+  const [showNew, setShowNew]           = useState(false);
+  const [showConfirm, setShowConfirm]   = useState(false);
 
   const initials = user?.full_name
     ? user.full_name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2)
@@ -47,7 +126,7 @@ export function Profile() {
   const pwRules = {
     length:  pw.length >= 8,
     number:  /[0-9]/.test(pw),
-    special: /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(pw),
+    special: /[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(pw),
     match:   pw.length > 0 && pw === pwForm.confirm,
   };
 
@@ -81,127 +160,158 @@ export function Profile() {
 
   return (
     <Layout>
-      <div className="max-w-2xl fade-in-up">
+      <div className="max-w-2xl fade-in-up space-y-5">
 
-        {/* ── Header ── */}
-        <div className="mb-6">
+        {/* ── Page heading ── */}
+        <div>
           <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Profile</h1>
           <p className="text-sm text-gray-500 mt-0.5">Manage your account settings and security</p>
         </div>
 
         {/* ── Identity card ── */}
-        <div className="bg-white rounded-2xl border border-gray-100 p-6 mb-5 flex items-center gap-5" style={{ boxShadow: '0 1px 4px rgba(0,0,0,0.04)' }}>
-          <div className="w-16 h-16 rounded-2xl bg-brand-600 flex items-center justify-center text-white text-xl font-bold flex-shrink-0 shadow-sm">
-            {initials}
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-lg font-semibold text-gray-900 truncate">{user?.full_name}</p>
-            <p className="text-sm text-gray-500 truncate mb-2">{user?.email}</p>
-            <div className="flex items-center gap-2 flex-wrap">
-              <IdentityBadge level={user?.identity_level || 'NONE'} />
-              <span className="text-xs text-gray-400">{identityDesc[user?.identity_level || 'NONE']}</span>
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.35 }}
+          className="bg-white rounded-2xl border border-gray-100 shadow-card p-6"
+        >
+          <div className="flex items-center gap-5">
+            <div className="w-16 h-16 rounded-2xl bg-brand-600 flex items-center justify-center text-white text-xl font-bold flex-shrink-0 shadow-sm">
+              {initials}
             </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-lg font-semibold text-gray-900 truncate">{user?.full_name}</p>
+              <p className="text-sm text-gray-500 truncate">{user?.email}</p>
+              <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+                <IdentityBadge level={user?.identity_level || 'NONE'}/>
+                {user?.role === 'admin' && (
+                  <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 font-medium">
+                    Admin
+                  </span>
+                )}
+              </div>
+            </div>
+            {user?.identity_level !== 'AES' && (
+              <Link to="/verify-identity"
+                className="flex-shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-50 border border-brand-200 text-brand-700 text-sm font-semibold hover:bg-brand-100 transition-colors">
+                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                Upgrade
+              </Link>
+            )}
           </div>
-          {user?.identity_level !== 'AES' && (
-            <Link to="/verify-identity" className="btn-secondary text-xs flex-shrink-0">
-              Upgrade →
-            </Link>
-          )}
-        </div>
+          <IdentityProgress level={user?.identity_level || 'NONE'}/>
+        </motion.div>
 
         {/* ── Personal info ── */}
-        <div className="bg-white rounded-2xl border border-gray-100 p-6 mb-5" style={{ boxShadow: '0 1px 4px rgba(0,0,0,0.04)' }}>
-          <h2 className="text-sm font-semibold text-gray-900 mb-4">Personal Information</h2>
+        <SectionCard title="Personal Information" subtitle="Update your display name">
           <form onSubmit={handleNameSave} className="space-y-4">
             <div>
               <label className="label">Full Name</label>
-              <input className="input" value={nameForm.full_name}
-                onChange={e => setNameForm({ full_name: e.target.value })} placeholder="Your full name"/>
+              <input className="input mt-1" value={nameForm.full_name}
+                onChange={e => setNameForm({ full_name: e.target.value })}
+                placeholder="Your full name"/>
             </div>
             <div>
               <label className="label">Email Address</label>
-              <input className="input bg-gray-50 text-gray-400 cursor-not-allowed" value={user?.email || ''} disabled/>
+              <div className="relative mt-1">
+                <input className="input bg-gray-50 text-gray-400 cursor-not-allowed pr-10" value={user?.email || ''} disabled/>
+                <div className="absolute inset-y-0 right-3 flex items-center">
+                  <span className="text-[10px] font-medium text-gray-400 bg-gray-100 px-1.5 py-0.5 rounded">locked</span>
+                </div>
+              </div>
               <p className="text-xs text-gray-400 mt-1">Email address cannot be changed</p>
             </div>
-            <button type="submit" disabled={nameLoading} className="btn-primary text-sm">
-              {nameLoading ? 'Saving…' : 'Save Changes'}
+            <button type="submit" disabled={nameLoading}
+              className="btn-primary text-sm py-2 px-5">
+              {nameLoading ? (
+                <span className="flex items-center gap-2"><span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin"/>Saving…</span>
+              ) : 'Save Changes'}
             </button>
           </form>
-        </div>
+        </SectionCard>
 
         {/* ── Security ── */}
-        <div className="bg-white rounded-2xl border border-gray-100 p-6 mb-5" style={{ boxShadow: '0 1px 4px rgba(0,0,0,0.04)' }}>
-          <h2 className="text-sm font-semibold text-gray-900 mb-1">Security</h2>
-          <p className="text-xs text-gray-400 mb-5">Password must be ≥8 chars with a number and special character.</p>
-          <form onSubmit={handlePasswordChange} className="space-y-4">
+        <SectionCard title="Security" subtitle="Password must be ≥8 chars with a number and special character">
+          <form onSubmit={handlePasswordChange} className="space-y-5">
+            {/* Current password */}
             <div>
               <label className="label">Current Password</label>
-              <div className="relative">
+              <div className="relative mt-1">
                 <input className="input pr-10" type={showCurrent ? 'text' : 'password'}
-                  value={pwForm.current} onChange={e => setPwForm(f => ({ ...f, current: e.target.value }))}
-                  placeholder="Your current password" autoComplete="current-password"/>
-                <EyeToggle show={showCurrent} onToggle={() => setShowCurrent(v => !v)}/>
+                  value={pwForm.current}
+                  onChange={e => setPwForm(f => ({ ...f, current: e.target.value }))}
+                  placeholder="Your current password"
+                  autoComplete="current-password"/>
+                <EyeBtn show={showCurrent} onToggle={() => setShowCurrent(v => !v)}/>
               </div>
             </div>
+
+            {/* New password + strength bar */}
             <div>
               <label className="label">New Password</label>
-              <div className="relative">
+              <div className="relative mt-1">
                 <input className="input pr-10" type={showNew ? 'text' : 'password'}
-                  value={pwForm.password} onChange={e => setPwForm(f => ({ ...f, password: e.target.value }))}
-                  placeholder="New password" autoComplete="new-password"/>
-                <EyeToggle show={showNew} onToggle={() => setShowNew(v => !v)}/>
+                  value={pwForm.password}
+                  onChange={e => setPwForm(f => ({ ...f, password: e.target.value }))}
+                  placeholder="New password"
+                  autoComplete="new-password"/>
+                <EyeBtn show={showNew} onToggle={() => setShowNew(v => !v)}/>
               </div>
-              {pw.length > 0 && (
-                <div className="flex gap-3 mt-2 flex-wrap">
-                  {[
-                    { ok: pwRules.length,  label: '8+ chars' },
-                    { ok: pwRules.number,  label: 'Number' },
-                    { ok: pwRules.special, label: 'Special char' },
-                  ].map(r => (
-                    <span key={r.label} className={`text-[11px] flex items-center gap-1 font-medium ${r.ok ? 'text-brand-600' : 'text-gray-400'}`}>
-                      <span className={`w-1.5 h-1.5 rounded-full ${r.ok ? 'bg-brand-500' : 'bg-gray-300'}`} />
-                      {r.label}
-                    </span>
-                  ))}
+              <PasswordStrengthBar pw={pwForm.password}/>
+            </div>
+
+            {/* Confirm */}
+            <div>
+              <label className="label">Confirm New Password</label>
+              <div className="relative mt-1">
+                <input
+                  className={`input pr-10 ${pwForm.confirm.length > 0 ? (pwRules.match ? 'border-brand-300' : 'border-red-300') : ''}`}
+                  type={showConfirm ? 'text' : 'password'}
+                  value={pwForm.confirm}
+                  onChange={e => setPwForm(f => ({ ...f, confirm: e.target.value }))}
+                  placeholder="Repeat new password"
+                  autoComplete="new-password"/>
+                <EyeBtn show={showConfirm} onToggle={() => setShowConfirm(v => !v)}/>
+              </div>
+              {pwForm.confirm.length > 0 && (
+                <div className={`flex items-center gap-1.5 mt-1.5 text-xs font-medium ${pwRules.match ? 'text-brand-600' : 'text-red-500'}`}>
+                  {pwRules.match ? (
+                    <><svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7"/></svg>Passwords match</>
+                  ) : (
+                    <><svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>Passwords do not match</>
+                  )}
                 </div>
               )}
             </div>
-            <div>
-              <label className="label">Confirm New Password</label>
-              <div className="relative">
-                <input className="input pr-10" type={showConfirm ? 'text' : 'password'}
-                  value={pwForm.confirm} onChange={e => setPwForm(f => ({ ...f, confirm: e.target.value }))}
-                  placeholder="Repeat new password" autoComplete="new-password"/>
-                <EyeToggle show={showConfirm} onToggle={() => setShowConfirm(v => !v)}/>
-              </div>
-              {pwForm.confirm.length > 0 && (
-                <p className={`text-xs mt-1 font-medium ${pwRules.match ? 'text-brand-600' : 'text-red-500'}`}>
-                  {pwRules.match ? '✓ Passwords match' : 'Passwords do not match'}
-                </p>
-              )}
-            </div>
-            <button type="submit" disabled={pwLoading} className="btn-primary text-sm">
-              {pwLoading ? 'Updating…' : 'Update Password'}
+
+            <button type="submit" disabled={pwLoading}
+              className="btn-primary text-sm py-2 px-5">
+              {pwLoading ? (
+                <span className="flex items-center gap-2"><span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin"/>Updating…</span>
+              ) : 'Update Password'}
             </button>
           </form>
-        </div>
+        </SectionCard>
 
         {/* ── Account details ── */}
-        <div className="bg-white rounded-2xl border border-gray-100 p-6" style={{ boxShadow: '0 1px 4px rgba(0,0,0,0.04)' }}>
-          <h2 className="text-sm font-semibold text-gray-900 mb-4">Account Details</h2>
+        <SectionCard title="Account Details">
           <dl className="space-y-0">
             {[
-              { label: 'Role',           value: user?.role },
-              { label: 'Identity Level', value: user?.identity_level },
-              { label: 'Phone Verified', value: user?.phone_verified ? 'Yes' : 'No' },
+              { label: 'Account Role',   value: user?.role,           badge: user?.role === 'admin' ? 'bg-purple-50 text-purple-700 border-purple-200' : 'bg-gray-100 text-gray-600 border-gray-200' },
+              { label: 'Identity Level', value: user?.identity_level, badge: user?.identity_level === 'AES' ? 'bg-brand-50 text-brand-700 border-brand-200' : 'bg-blue-50 text-blue-700 border-blue-200' },
+              { label: 'Phone Verified', value: user?.phone_verified ? 'Verified' : 'Not verified', badge: user?.phone_verified ? 'bg-brand-50 text-brand-700 border-brand-200' : 'bg-gray-100 text-gray-500 border-gray-200' },
             ].map(row => (
-              <div key={row.label} className="flex items-center justify-between py-3 border-b border-gray-50 last:border-0">
+              <div key={row.label} className="flex items-center justify-between py-3.5 border-b border-gray-50 last:border-0">
                 <dt className="text-sm text-gray-500">{row.label}</dt>
-                <dd className="text-sm font-semibold text-gray-900 capitalize">{row.value}</dd>
+                <dd>
+                  <span className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-semibold border capitalize ${row.badge}`}>
+                    {row.value}
+                  </span>
+                </dd>
               </div>
             ))}
           </dl>
-        </div>
+        </SectionCard>
 
       </div>
     </Layout>

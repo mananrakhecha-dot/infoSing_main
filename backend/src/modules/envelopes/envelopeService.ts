@@ -152,6 +152,18 @@ export async function sendEnvelope(
   envelopeId: string,
   senderId: string,
 ): Promise<void> {
+  // Only AES-verified users can send envelopes for signature
+  const { rows: senderRows } = await query<any>(
+    "SELECT identity_level FROM users WHERE id=$1",
+    [senderId],
+  );
+  if (!senderRows[0] || senderRows[0].identity_level !== "AES") {
+    throw new AppError(
+      "Advanced identity verification (AES) required to send envelopes",
+      403,
+    );
+  }
+
   const env = await getEnvelopeOrThrow(envelopeId, senderId);
   if (env.status !== "DRAFT")
     throw new AppError("Envelope is not in DRAFT status", 400);
@@ -464,15 +476,15 @@ export async function selfSignDocument(
   );
   const user = userRows[0];
 
-  // 2. Guard: require SES or AES identity level + a valid certificate.
+  // 2. Guard: require AES identity level + a valid certificate.
   // Checking identity_level explicitly prevents edge cases where cert_pem could
-  // be set for a NONE-level user (e.g. direct DB manipulation by an admin).
+  // be set for a non-AES user (e.g. direct DB manipulation by an admin).
   if (
     !user ||
     !user.cert_pem ||
-    !["SES", "AES"].includes(user.identity_level)
+    user.identity_level !== "AES"
   ) {
-    throw new AppError("Identity verification required to sign documents", 403);
+    throw new AppError("Advanced identity verification (AES) required to sign documents", 403);
   }
 
   // 3. Decrypt private key

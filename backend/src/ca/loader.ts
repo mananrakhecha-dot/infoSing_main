@@ -11,6 +11,7 @@ import {
 } from "./caStore";
 import { bootstrapCA } from "./bootstrap";
 
+//checks if  caExists()
 export async function loadCA(): Promise<void> {
   if (!caExists()) {
     console.log("[CA] No CA found, bootstrapping...");
@@ -27,17 +28,17 @@ export async function loadCA(): Promise<void> {
   if (!intKeyPem || !intCertPem) {
     throw new Error("[CA] Failed to load Intermediate CA files");
   }
-
+  //Converting PEM strings back to live objects
   const intCert = forge.pki.certificateFromPem(intCertPem);
   const intPrivateKey = forge.pki.privateKeyFromPem(
     intKeyPem,
   ) as forge.pki.rsa.PrivateKey;
 
   setIntermediateCA({
-    cert: intCert,
-    privateKey: intPrivateKey,
-    certPem: intCertPem,
-    keyPem: intKeyPem,
+    cert: intCert, //live cert object
+    privateKey: intPrivateKey, //live key object
+    certPem: intCertPem, //pem text of cert
+    keyPem: intKeyPem, //pem text of key
   });
   console.log(
     "[CA] Intermediate CA loaded. Subject:",

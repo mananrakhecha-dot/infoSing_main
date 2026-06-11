@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
+import toast from 'react-hot-toast';
 import { useAuth } from '../hooks/useAuth';
 import { Layout } from '../components/Layout';
 import { envelopeApi, Envelope } from '../api/envelopes';
@@ -31,15 +32,15 @@ function StatCard({ label, value, icon, color, delay }: {
 // ── Activity item ─────────────────────────────────────────────────────────────
 function ActivityItem({ envelope, delay }: { envelope: Envelope; delay: number }) {
   const navigate = useNavigate();
-  const statusConfig: Record<string, { dot: string; label: string }> = {
-    COMPLETED: { dot: 'bg-emerald-500', label: 'Completed' },
-    SENT:      { dot: 'bg-blue-500',    label: 'Sent' },
-    DELIVERED: { dot: 'bg-violet-500',  label: 'Delivered' },
-    DRAFT:     { dot: 'bg-gray-300',    label: 'Draft' },
-    DECLINED:  { dot: 'bg-red-400',     label: 'Declined' },
-    VOIDED:    { dot: 'bg-orange-400',  label: 'Voided' },
+  const statusConfig: Record<string, { badge: string; dot: string; label: string }> = {
+    COMPLETED: { badge: 'badge badge-green',  dot: 'bg-emerald-500', label: 'Completed' },
+    SENT:      { badge: 'badge badge-blue',   dot: 'bg-blue-500',    label: 'Sent' },
+    DELIVERED: { badge: 'badge badge-violet', dot: 'bg-violet-500',  label: 'Delivered' },
+    DRAFT:     { badge: 'badge badge-gray',   dot: 'bg-gray-300',    label: 'Draft' },
+    DECLINED:  { badge: 'badge badge-red',    dot: 'bg-red-400',     label: 'Declined' },
+    VOIDED:    { badge: 'badge badge-amber',  dot: 'bg-orange-400',  label: 'Voided' },
   };
-  const cfg = statusConfig[envelope.status] ?? { dot: 'bg-gray-300', label: envelope.status };
+  const cfg = statusConfig[envelope.status] ?? { badge: 'badge badge-gray', dot: 'bg-gray-300', label: envelope.status };
   const date = new Date(envelope.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
   return (
@@ -59,10 +60,7 @@ function ActivityItem({ envelope, delay }: { envelope: Envelope; delay: number }
         <p className="text-sm font-medium text-gray-800 truncate group-hover:text-brand-700 transition-colors">{envelope.subject}</p>
         <p className="text-xs text-gray-400 mt-0.5">{date}</p>
       </div>
-      <div className="flex items-center gap-1.5 flex-shrink-0">
-        <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`} />
-        <span className="text-xs text-gray-500 font-medium">{cfg.label}</span>
-      </div>
+      <span className={cfg.badge}>{cfg.label}</span>
     </motion.button>
   );
 }
@@ -113,11 +111,17 @@ function QuickActionCard({ title, description, icon, iconBg, ctaText, ctaColor, 
 export default function HomePage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const prefersReduced = useReducedMotion();
   const [envelopes, setEnvelopes] = useState<Envelope[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    envelopeApi.list().then(res => setEnvelopes(res.data)).catch(() => {}).finally(() => setLoading(false));
+    let cancelled = false;
+    envelopeApi.list()
+      .then(res  => { if (!cancelled) setEnvelopes(res.data); })
+      .catch(()  => { if (!cancelled) toast.error('Failed to load envelopes. Please refresh.'); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
   }, []);
 
   const stats = {
@@ -135,7 +139,7 @@ export default function HomePage() {
   const firstName = user?.full_name?.split(' ')[0] ?? 'there';
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-  const needsVerify = user?.identity_level === 'NONE';
+  const needsVerify = user?.identity_level !== 'AES';
 
   return (
     <Layout>
@@ -152,21 +156,21 @@ export default function HomePage() {
           backgroundImage: 'radial-gradient(circle, rgba(255,255,255,0.12) 1px, transparent 1px)',
           backgroundSize: '24px 24px',
         }} />
-        {/* animated glow blobs */}
+        {/* animated glow blobs — paused when user prefers reduced motion */}
         <motion.div
-          animate={{ scale: [1, 1.12, 1], opacity: [0.18, 0.28, 0.18] }}
-          transition={{ duration: 6, repeat: Infinity, ease: 'easeInOut' }}
+          animate={prefersReduced ? {} : { scale: [1, 1.12, 1], opacity: [0.18, 0.28, 0.18] }}
+          transition={prefersReduced ? {} : { duration: 6, repeat: Infinity, ease: 'easeInOut' }}
           className="absolute -top-10 -right-10 w-64 h-64 rounded-full pointer-events-none"
           style={{ background: 'radial-gradient(circle, rgba(255,255,255,0.22) 0%, transparent 70%)' }}
         />
         <motion.div
-          animate={{ scale: [1, 1.08, 1], opacity: [0.12, 0.2, 0.12] }}
-          transition={{ duration: 9, repeat: Infinity, ease: 'easeInOut', delay: 2 }}
+          animate={prefersReduced ? {} : { scale: [1, 1.08, 1], opacity: [0.12, 0.2, 0.12] }}
+          transition={prefersReduced ? {} : { duration: 9, repeat: Infinity, ease: 'easeInOut', delay: 2 }}
           className="absolute bottom-0 left-1/3 w-48 h-48 rounded-full pointer-events-none"
           style={{ background: 'radial-gradient(circle, rgba(255,255,255,0.18) 0%, transparent 70%)' }}
         />
 
-        <div className="relative px-8 py-10 flex items-center justify-between">
+        <div className="relative px-8 py-7 flex items-center justify-between">
           <div>
             <motion.p
               initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }}
@@ -174,7 +178,7 @@ export default function HomePage() {
               className="text-sm font-medium mb-1"
               style={{ color: 'rgba(255,255,255,0.75)' }}
             >
-              {greeting} ☀️
+              {greeting}
             </motion.p>
             <motion.h1
               initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }}
@@ -275,7 +279,7 @@ export default function HomePage() {
               ctaText="Start signing"
               ctaColor="text-brand-600 hover:text-brand-700"
               onClick={() => navigate(needsVerify ? '/verify-identity' : '/sign-document')}
-              badge={needsVerify ? { text: 'Verify first', color: 'bg-amber-50 text-amber-600 border border-amber-100' } : null}
+              badge={needsVerify ? { text: 'AES required', color: 'bg-amber-50 text-amber-600 border border-amber-100' } : null}
             />
             <QuickActionCard
               delay={0.46}
@@ -285,8 +289,8 @@ export default function HomePage() {
               icon={<svg xmlns="http://www.w3.org/2000/svg" className="w-6 h-6 text-blue-600" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M21.75 6.75v10.5a2.25 2.25 0 01-2.25 2.25h-15a2.25 2.25 0 01-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25m19.5 0v.243a2.25 2.25 0 01-1.07 1.916l-7.5 4.615a2.25 2.25 0 01-2.36 0L3.32 8.91a2.25 2.25 0 01-1.07-1.916V6.75" /></svg>}
               ctaText="New envelope"
               ctaColor="text-blue-600 hover:text-blue-700"
-              onClick={() => navigate('/envelopes/new')}
-              badge={null}
+              onClick={() => navigate(needsVerify ? '/verify-identity' : '/envelopes/new')}
+              badge={needsVerify ? { text: 'AES required', color: 'bg-amber-50 text-amber-600 border border-amber-100' } : null}
             />
           </div>
 
@@ -294,20 +298,39 @@ export default function HomePage() {
           <motion.div
             initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.55, duration: 0.4 }}
-            className="bg-white rounded-2xl border border-gray-100 px-5 py-4 grid grid-cols-3 gap-4"
+            className="bg-white rounded-2xl border border-gray-100 shadow-card px-5 py-4 grid grid-cols-3 divide-x divide-gray-100"
           >
             {[
-              { icon: '🔒', label: 'AES-256 encryption', sub: 'All files encrypted at rest' },
-              { icon: '📜', label: 'PKI certificate chain', sub: 'Root → Intermediate → User' },
-              { icon: '⚡', label: 'Real-time tracking', sub: 'Socket.IO live updates' },
+              {
+                label: 'AES-256 Encryption',
+                sub: 'All files encrypted at rest',
+                icon: 'M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z',
+                color: 'text-brand-600 bg-brand-50',
+              },
+              {
+                label: 'PKI Certificate Chain',
+                sub: 'Root → Intermediate → User',
+                icon: 'M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z',
+                color: 'text-violet-600 bg-violet-50',
+              },
+              {
+                label: 'Real-Time Tracking',
+                sub: 'Socket.IO live updates',
+                icon: 'M13 10V3L4 14h7v7l9-11h-7z',
+                color: 'text-amber-600 bg-amber-50',
+              },
             ].map((f, i) => (
               <motion.div
                 key={f.label}
                 initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.6 + i * 0.07, duration: 0.35 }}
-                className="flex flex-col items-center text-center gap-1.5 py-1"
+                className="flex flex-col items-center text-center gap-2 px-4 py-1"
               >
-                <span className="text-xl">{f.icon}</span>
+                <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${f.color}`}>
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d={f.icon}/>
+                  </svg>
+                </div>
                 <p className="text-xs font-semibold text-gray-700">{f.label}</p>
                 <p className="text-[10px] text-gray-400 leading-snug">{f.sub}</p>
               </motion.div>
@@ -334,7 +357,7 @@ export default function HomePage() {
           <motion.div
             initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.42, duration: 0.4 }}
-            className="bg-white rounded-2xl border border-gray-100 overflow-hidden"
+            className="bg-white rounded-2xl border border-gray-100 shadow-card overflow-hidden"
           >
             {loading ? (
               <div className="p-6 space-y-3">
@@ -372,7 +395,7 @@ export default function HomePage() {
           <motion.div
             initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.65, duration: 0.4 }}
-            className="bg-white rounded-2xl border border-gray-100 p-5"
+            className="bg-white rounded-2xl border border-gray-100 shadow-card p-5"
           >
             <div className="flex items-center gap-3 mb-3">
               <div className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${needsVerify ? 'bg-amber-50' : 'bg-brand-50'}`}>

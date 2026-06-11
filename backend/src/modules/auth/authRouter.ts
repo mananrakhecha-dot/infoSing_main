@@ -163,8 +163,8 @@ router.post(
         res.status(400).json({ error: "phone_number required" });
         return;
       }
-      await sendOTP(req.user!.userId, phone_number);
-      res.json({ message: "OTP sent" });
+      const { channel } = await sendOTP(req.user!.userId, phone_number);
+      res.json({ message: "OTP sent", channel });
     } catch (err) {
       next(err);
     }

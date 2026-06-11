@@ -2,12 +2,16 @@ import crypto from 'crypto';
 import bcrypt from 'bcrypt';
 import { query } from '../../db/pool';
 import { AppError } from '../../middleware/errorHandler';
+import { sendOtpEmail } from '../../jobs/emailService';
 
 function generateOTP(): string {
   return Math.floor(100000 + Math.random() * 900000).toString();
 }
 
-export async function sendOTP(userId: string, phoneNumber: string): Promise<void> {
+export async function sendOTP(
+  userId: string,
+  phoneNumber: string,
+): Promise<{ channel: 'sms' | 'email' }> {
   const otp = generateOTP();
   const otpHash = await bcrypt.hash(otp, 10);
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
@@ -20,18 +24,29 @@ export async function sendOTP(userId: string, phoneNumber: string): Promise<void
 
   await query('UPDATE users SET phone_number=$1, updated_at=now() WHERE id=$2', [phoneNumber, userId]);
 
-  if (process.env.NODE_ENV === 'development' || !process.env.TWILIO_ACCOUNT_SID) {
-    console.log(`[OTP] Code for ${phoneNumber}: ${otp}`);
-    return;
+  // ── SMS via Twilio (preferred) ─────────────────────────────────────────────
+  if (process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_PHONE_NUMBER) {
+    console.log(`[OTP] Sending SMS to ${phoneNumber} via Twilio...`);
+    const twilio = await import('twilio');
+    const client = twilio.default(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN);
+    await client.messages.create({
+      body: `Your InfoSign verification code is: ${otp}. Valid for 10 minutes. Do not share this code.`,
+      from: process.env.TWILIO_PHONE_NUMBER,
+      to: phoneNumber,
+    });
+    console.log(`[OTP] SMS sent successfully to ${phoneNumber}`);
+    return { channel: 'sms' };
   }
 
-  const twilio = await import('twilio');
-  const client = twilio.default(process.env.TWILIO_ACCOUNT_SID!, process.env.TWILIO_AUTH_TOKEN!);
-  await client.messages.create({
-    body: `Your DocuSign verification code is: ${otp}. Valid for 10 minutes.`,
-    from: process.env.TWILIO_PHONE_NUMBER!,
-    to: phoneNumber,
-  });
+  // ── Email fallback (when Twilio not configured) ────────────────────────────
+  console.log(`[OTP] Twilio not configured — falling back to email delivery. Code: ${otp}`);
+  const { rows } = await query<{ email: string; full_name: string }>(
+    'SELECT email, full_name FROM users WHERE id=$1',
+    [userId]
+  );
+  if (!rows[0]) throw new AppError('User not found', 404);
+  await sendOtpEmail(rows[0].email, rows[0].full_name, otp);
+  return { channel: 'email' };
 }
 
 export async function verifyOTP(userId: string, otpCode: string): Promise<void> {
@@ -54,6 +69,9 @@ export async function verifyOTP(userId: string, otpCode: string): Promise<void> 
 
   await query('UPDATE otp_sessions SET verified=true WHERE id=$1', [session.id]);
   await query('UPDATE users SET phone_verified=true, updated_at=now() WHERE id=$1', [userId]);
+
+  // Phone OTP verification alone grants AES — no government ID required
+  await promoteToAES(userId);
 }
 
 export async function promoteToAES(userId: string): Promise<void> {

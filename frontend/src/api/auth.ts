@@ -40,7 +40,7 @@ export const authApi = {
   acceptEDisclosure: () => api.post("/auth/edisclosure"),
 
   sendOTP: (phone_number: string) =>
-    api.post("/auth/otp/send", { phone_number }),
+    api.post<{ message: string; channel: 'sms' | 'email' }>("/auth/otp/send", { phone_number }),
 
   verifyOTP: (otp_code: string) => api.post("/auth/otp/verify", { otp_code }),
 

@@ -1,10 +1,11 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import Draggable from 'react-draggable';
 import { Document, Page, pdfjs } from 'react-pdf';
 import { envelopeApi, SignatureField } from '../api/envelopes';
 import { Layout } from '../components/Layout';
 import { SignatureCaptureModal } from '../components/SignatureCaptureModal';
+import { useAuth } from '../hooks/useAuth';
 import toast from 'react-hot-toast';
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
@@ -85,7 +86,32 @@ const RECIPIENT_BADGE_COLORS = [
 
 export function NewEnvelope() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [step, setStep] = useState<WizardStep>('upload');
+
+  // AES gate — must be placed before any hooks that depend on step
+  if (user && user.identity_level !== 'AES') {
+    return (
+      <Layout>
+        <div className="max-w-md mx-auto mt-16">
+          <div className="card text-center space-y-4">
+            <div className="w-14 h-14 rounded-2xl bg-amber-50 flex items-center justify-center mx-auto">
+              <svg xmlns="http://www.w3.org/2000/svg" className="w-7 h-7 text-amber-500" fill="none" viewBox="0 0 24 24" strokeWidth={1.7} stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z"/>
+              </svg>
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-gray-900">Advanced Verification Required</h2>
+              <p className="text-sm text-gray-500 mt-1">Sending documents for signature requires AES — a verified phone number.</p>
+            </div>
+            <Link to="/verify-identity" className="btn-primary inline-flex items-center gap-2">
+              Complete Verification →
+            </Link>
+          </div>
+        </div>
+      </Layout>
+    );
+  }
   const [loading, setLoading] = useState(false);
 
   // Upload step
@@ -108,7 +134,7 @@ export function NewEnvelope() {
 
   // Recipients step
   const [recipients, setRecipients] = useState<RecipientForm[]>([
-    { email: '', full_name: '', order_index: 1, auth_required: 'SES' }
+    { email: '', full_name: '', order_index: 1, auth_required: 'AES' }
   ]);
 
   // Fields step
@@ -266,7 +292,7 @@ export function NewEnvelope() {
         <div className="fixed inset-0 z-50 flex flex-col bg-gray-50" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
 
           {/* Top bar */}
-          <div className="h-12 bg-white border-b border-gray-100 flex items-center justify-between px-4 flex-shrink-0" style={{ boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
+          <div className="h-12 bg-white border-b border-gray-100 shadow-card flex items-center justify-between px-4 flex-shrink-0">
             <div className="flex items-center gap-1.5 text-xs text-gray-400">
               <span className="hover:text-gray-600 cursor-pointer" onClick={() => setStep('recipients')}>Set up envelope</span>
               <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7"/></svg>
@@ -312,8 +338,7 @@ export function NewEnvelope() {
                   </div>
                 </div>
                 <div className="relative">
-                  <select className="w-full appearance-none pl-8 pr-7 py-2 rounded-lg text-xs font-semibold border cursor-pointer focus:outline-none transition-colors"
-                    style={{ background: '#f0fdf4', borderColor: '#86efac', color: '#15803d' }}
+                  <select className="w-full appearance-none pl-8 pr-7 py-2 rounded-lg text-xs font-semibold border cursor-pointer focus:outline-none transition-colors bg-green-50 border-green-300 text-green-700"
                     value={activeRecipient} onChange={e => setActiveRecipient(Number(e.target.value))}>
                     {recipients.map((r, i) => <option key={i} value={i}>{r.full_name || `Recipient ${i + 1}`}</option>)}
                   </select>
@@ -633,56 +658,72 @@ export function NewEnvelope() {
 
         {/* ── Step 1: Upload ── */}
         {step === 'upload' && (
-          <div className="bg-white rounded-2xl border border-gray-100 p-6 space-y-5" style={{ boxShadow: '0 1px 4px rgba(0,0,0,0.04)' }}>
-            <h2 className="font-semibold text-gray-900">Document Details</h2>
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-card p-6 space-y-5">
             <div>
-              <label className="label">Subject <span className="text-red-500">*</span></label>
+              <h2 className="font-semibold text-gray-900">Document Details</h2>
+              <p className="text-xs text-gray-400 mt-0.5">Add a subject, optional message, then upload your PDF</p>
+            </div>
+            <div>
+              <label className="label">Subject <span className="text-red-400">*</span></label>
               <input className="input" type="text" placeholder="e.g. Employment Agreement Q3 2024"
                 value={subject} onChange={e => setSubject(e.target.value)}/>
             </div>
             <div>
-              <label className="label">Message to Recipients</label>
-              <textarea className="input min-h-[80px] resize-none" placeholder="Please review and sign this document..."
+              <label className="label">Message to Recipients <span className="text-gray-400 font-normal">(optional)</span></label>
+              <textarea className="input min-h-[80px] resize-none" placeholder="Please review and sign the attached document at your earliest convenience."
                 value={message} onChange={e => setMessage(e.target.value)}/>
             </div>
             <div>
-              <label className="label">PDF Document <span className="text-red-500">*</span></label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="label !mb-0">PDF Document <span className="text-red-400">*</span></label>
+                <span className="badge badge-gray">PDF · max 25 MB</span>
+              </div>
               <input type="file" accept=".pdf,application/pdf" className="hidden" id="pdf-upload"
                 onChange={e => setPdfFile(e.target.files?.[0] || null)}/>
-              <label htmlFor="pdf-upload" className={`block border-2 border-dashed rounded-xl p-8 text-center cursor-pointer transition-all duration-200 ${
-                pdfFile ? 'border-brand-400 bg-brand-50/40' : 'border-gray-200 hover:border-brand-300 hover:bg-gray-50'
-              }`}>
-                {pdfFile ? (
-                  <div>
-                    <div className="w-12 h-12 bg-red-50 rounded-xl flex items-center justify-center mx-auto mb-3">
-                      <svg className="w-6 h-6 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
-                    </div>
-                    <p className="font-semibold text-gray-900">{pdfFile.name}</p>
-                    <p className="text-xs text-gray-400 mt-1">{(pdfFile.size / 1024 / 1024).toFixed(2)} MB · Click to change</p>
+              {pdfFile ? (
+                /* File card — shown after successful selection */
+                <div className="flex items-center gap-3 p-4 bg-brand-50/60 border border-brand-200 rounded-xl">
+                  <div className="w-10 h-10 bg-red-50 border border-red-100 rounded-lg flex items-center justify-center flex-shrink-0">
+                    <svg className="w-5 h-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
                   </div>
-                ) : (
-                  <div>
-                    <svg className="w-10 h-10 text-gray-300 mx-auto mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>
-                    </svg>
-                    <p className="text-gray-500 font-medium">Drop PDF here or click to browse</p>
-                    <p className="text-xs text-gray-400 mt-1">PDF only · Max 25 MB</p>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-semibold text-gray-900 truncate text-sm">{pdfFile.name}</p>
+                    <p className="text-xs text-gray-500 mt-0.5">{(pdfFile.size / 1024 / 1024).toFixed(2)} MB</p>
                   </div>
-                )}
-              </label>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <svg className="w-4 h-4 text-brand-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7"/></svg>
+                    <label htmlFor="pdf-upload" className="text-xs text-brand-600 hover:text-brand-700 font-medium cursor-pointer">Replace</label>
+                  </div>
+                </div>
+              ) : (
+                <label htmlFor="pdf-upload" className="flex flex-col items-center justify-center border-2 border-dashed border-gray-200 rounded-xl cursor-pointer transition-all duration-200 hover:border-brand-300 hover:bg-brand-50/30 min-h-[180px]">
+                  <svg className="w-10 h-10 text-gray-300 mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>
+                  </svg>
+                  <p className="text-sm font-medium text-gray-600">Drop your PDF here or <span className="text-brand-600">browse</span></p>
+                  <p className="text-xs text-gray-400 mt-1.5">Only PDF files accepted · Max 25 MB</p>
+                </label>
+              )}
             </div>
             <button className="btn-primary w-full justify-center" onClick={handleUpload} disabled={loading || !pdfFile || !subject}>
               {loading ? (
-                <span className="flex items-center gap-2"><span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"/>Uploading…</span>
-              ) : 'Upload & Continue'}
+                <><span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"/>Uploading…</>
+              ) : (
+                <>Upload & Continue
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7"/></svg>
+                </>
+              )}
             </button>
           </div>
         )}
 
         {/* ── Step 2: Recipients ── */}
         {step === 'recipients' && (
-          <div className="bg-white rounded-2xl border border-gray-100 p-6 space-y-4" style={{ boxShadow: '0 1px 4px rgba(0,0,0,0.04)' }}>
-            <h2 className="font-semibold text-gray-900">Add Recipients</h2>
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-card p-6 space-y-4">
+            <div>
+              <h2 className="font-semibold text-gray-900">Add Recipients</h2>
+              <p className="text-xs text-gray-400 mt-0.5">Recipients sign in the order listed. SES = email verified; AES = phone OTP + ID required.</p>
+            </div>
             {recipients.map((r, i) => {
               const borderColors = ['border-blue-200 bg-blue-50/30', 'border-purple-200 bg-purple-50/30', 'border-orange-200 bg-orange-50/30', 'border-pink-200 bg-pink-50/30'];
               return (
@@ -709,19 +750,11 @@ export function NewEnvelope() {
                         value={r.email} onChange={e => setRecipients(rs => rs.map((x, ri) => ri === i ? { ...x, email: e.target.value } : x))}/>
                     </div>
                   </div>
-                  <div>
-                    <label className="label">Required Identity Level</label>
-                    <select className="input" value={r.auth_required}
-                      onChange={e => setRecipients(rs => rs.map((x, ri) => ri === i ? { ...x, auth_required: e.target.value as 'SES' | 'AES' } : x))}>
-                      <option value="SES">SES — Email verified (standard)</option>
-                      <option value="AES">AES — Advanced (phone OTP + ID)</option>
-                    </select>
-                  </div>
                 </div>
               );
             })}
             <button className="w-full py-2.5 rounded-xl border-2 border-dashed border-gray-200 hover:border-brand-300 hover:bg-brand-50/30 text-sm font-medium text-gray-500 hover:text-brand-600 transition-all duration-200"
-              onClick={() => setRecipients(rs => [...rs, { email: '', full_name: '', order_index: rs.length + 1, auth_required: 'SES' }])}>
+              onClick={() => setRecipients(rs => [...rs, { email: '', full_name: '', order_index: rs.length + 1, auth_required: 'AES' }])}>
               + Add Another Recipient
             </button>
             <div className="flex gap-3 pt-1">
@@ -736,32 +769,43 @@ export function NewEnvelope() {
 
         {/* ── Step 4: Review & Send ── */}
         {step === 'review' && (
-          <div className="bg-white rounded-2xl border border-gray-100 p-6 space-y-6" style={{ boxShadow: '0 1px 4px rgba(0,0,0,0.04)' }}>
-            <h2 className="font-semibold text-gray-900">Review & Send</h2>
-
-            {/* Summary */}
-            <div className="grid grid-cols-2 gap-3">
-              {[
-                { label: 'Subject', value: subject },
-                { label: 'Document', value: pdfFile?.name || '—' },
-                { label: 'Pages', value: String(pageCount) },
-                { label: 'Signature Fields', value: `${fields.length} placed` },
-              ].map(row => (
-                <div key={row.label} className="bg-gray-50 rounded-xl p-3 border border-gray-100">
-                  <p className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider mb-0.5">{row.label}</p>
-                  <p className="text-sm font-medium text-gray-800 truncate">{row.value}</p>
-                </div>
-              ))}
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-card p-6 space-y-5">
+            <div>
+              <h2 className="font-semibold text-gray-900">Review & Send</h2>
+              <p className="text-xs text-gray-400 mt-0.5">Double-check everything before sending — you can't edit after this.</p>
             </div>
 
-            {/* Recipients */}
-            <div>
-              <p className="text-sm font-semibold text-gray-700 mb-3">Recipients ({recipients.length})</p>
-              <div className="space-y-2">
+            {/* Document summary */}
+            <div className="rounded-xl border border-gray-100 bg-gray-50/60 overflow-hidden">
+              <div className="flex items-center justify-between px-4 py-2.5 border-b border-gray-100 bg-white">
+                <span className="text-xs font-semibold text-gray-700">Document</span>
+                <button className="text-xs text-brand-600 hover:text-brand-700 font-medium transition-colors" onClick={() => setStep('upload')}>Edit ←</button>
+              </div>
+              <div className="grid grid-cols-3 divide-x divide-gray-100">
+                {[
+                  { label: 'Subject', value: subject },
+                  { label: 'File', value: pdfFile?.name || '—' },
+                  { label: 'Pages', value: String(pageCount) },
+                ].map(row => (
+                  <div key={row.label} className="px-4 py-3">
+                    <p className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider mb-0.5">{row.label}</p>
+                    <p className="text-sm font-medium text-gray-800 truncate">{row.value}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Recipients summary */}
+            <div className="rounded-xl border border-gray-100 overflow-hidden">
+              <div className="flex items-center justify-between px-4 py-2.5 border-b border-gray-100 bg-white">
+                <span className="text-xs font-semibold text-gray-700">Recipients ({recipients.length})</span>
+                <button className="text-xs text-brand-600 hover:text-brand-700 font-medium transition-colors" onClick={() => setStep('recipients')}>Edit ←</button>
+              </div>
+              <div className="divide-y divide-gray-50">
                 {recipients.map((r, i) => {
                   const fieldCount = fields.filter(f => f.recipient_index === i).length;
                   return (
-                    <div key={i} className="flex items-center gap-3 bg-gray-50 rounded-xl px-4 py-3 border border-gray-100">
+                    <div key={i} className="flex items-center gap-3 px-4 py-3 bg-white hover:bg-gray-50/50 transition-colors">
                       <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold border flex-shrink-0 ${RECIPIENT_BADGE_COLORS[i % RECIPIENT_BADGE_COLORS.length]}`}>{i+1}</div>
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-semibold text-gray-900 truncate">{r.full_name}</p>
@@ -777,20 +821,32 @@ export function NewEnvelope() {
               </div>
             </div>
 
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-800 leading-relaxed">
-              <strong>Ready to send?</strong> All recipients will receive an email with a signing link. You cannot edit the envelope after sending.
+            {/* Fields summary */}
+            <div className="rounded-xl border border-gray-100 overflow-hidden">
+              <div className="flex items-center justify-between px-4 py-2.5 border-b border-gray-100 bg-white">
+                <span className="text-xs font-semibold text-gray-700">Signature Fields</span>
+                <button className="text-xs text-brand-600 hover:text-brand-700 font-medium transition-colors" onClick={() => setStep('fields')}>Edit ←</button>
+              </div>
+              <div className="px-4 py-3 bg-white">
+                <p className="text-sm font-medium text-gray-800">{fields.length} field{fields.length !== 1 ? 's' : ''} placed across {recipients.length} recipient{recipients.length !== 1 ? 's' : ''}</p>
+              </div>
             </div>
 
-            <div className="flex gap-3">
+            <div className="flex items-start gap-2.5 bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-sm text-amber-800 leading-relaxed">
+              <svg className="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+              <span>Each recipient will receive a unique signing link by email. <strong>This cannot be undone</strong> after sending.</span>
+            </div>
+
+            <div className="flex gap-3 pt-1">
               <button className="btn-secondary" onClick={() => setStep('fields')}>Back</button>
-              <button className="btn-primary flex-1" onClick={handleSend} disabled={loading}>
+              <button className="btn-primary flex-1 justify-center" onClick={handleSend} disabled={loading}>
                 {loading ? (
-                  <span className="flex items-center gap-2"><span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"/>Sending…</span>
+                  <><span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"/>Sending…</>
                 ) : (
-                  <span className="flex items-center gap-2">
+                  <>
                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/></svg>
                     Send Envelope
-                  </span>
+                  </>
                 )}
               </button>
             </div>

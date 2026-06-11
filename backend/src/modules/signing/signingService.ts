@@ -3,11 +3,11 @@ import crypto from "crypto";
 import { query } from "../../db/pool";
 import { readFile, computeSHA256 } from "../storage";
 import { decryptPrivateKey } from "../../ca/certIssuer";
-import { embedSignatureIntoPDF, drawVisualSignatureOnly } from "./pdfSigner";
+import { embedSignatureIntoPDF, drawVisualSignatureOnly, applyPkcs7Signature } from "./pdfSigner";
 import { logEvent } from "../audit/auditService";
 import { cocQueue } from "../../jobs/queues";
 import { AppError } from "../../middleware/errorHandler";
-import { getIntermediateCA } from "../../ca/caStore";
+import { getIntermediateCA, getPlatformSigningKeys } from "../../ca/caStore";
 
 interface SigningTokenPayload {
   envelopeId: string;
@@ -86,6 +86,10 @@ export async function getSigningContext(
     [payload.recipientId],
   );
 
+  // External signers (not registered users) always proceed — the platform cert
+  // covers their signing cryptographically, so no personal AES cert is needed.
+  const isExternalSigner = !userRecord;
+
   return {
     recipient,
     envelope: { id: payload.envelopeId, subject: recipient.subject },
@@ -95,7 +99,8 @@ export async function getSigningContext(
     identityGate: {
       required: recipient.auth_required,
       current: userRecord?.identity_level || "NONE",
-      canSign: canSign(userRecord?.identity_level, recipient.auth_required),
+      canSign: isExternalSigner || canSign(userRecord?.identity_level, recipient.auth_required),
+      isExternalSigner,
     },
   };
 }
@@ -113,7 +118,6 @@ export async function completeSigningCeremony(
   signatureDataMap: Record<string, string>, // fieldId -> base64 signature PNG
   ipAddress: string,
   userAgent: string,
-  otpCode?: string,
   signingIp?: string,
 ): Promise<void> {
   const payload = decodeSigningToken(token);
@@ -143,35 +147,22 @@ export async function completeSigningCeremony(
   );
   const user = users[0];
 
-  if (!canSign(user?.identity_level, recipient.auth_required)) {
-    throw new AppError(
-      `Identity level ${recipient.auth_required} required to sign`,
-      403,
-    );
-  }
+  // External signers (not registered) sign via the platform cert.
+  // Identity level checks only apply to registered users.
+  const isExternalSigner = !user;
 
-  if (!user?.edisclosure_accepted) {
-    throw new AppError("eDisclosure consent required before signing", 403);
-  }
-
-  // AES requires OTP re-verification — the check is mandatory, not optional.
-  // If the client omits otp_code we must reject rather than silently skip,
-  // otherwise an attacker with a valid signing link can bypass 2FA entirely.
-  if (recipient.auth_required === "AES") {
-    if (!otpCode) {
+  if (!isExternalSigner) {
+    if (!canSign(user.identity_level, recipient.auth_required)) {
       throw new AppError(
-        "OTP code is required for AES-level signing. Please complete phone verification.",
-        400,
+        recipient.auth_required === "AES"
+          ? "Advanced identity verification (AES) required to sign"
+          : "Email verification (SES) required to sign",
+        403,
       );
     }
-    const { verifyOTP } = await import("../auth/otpService");
-    await verifyOTP(user.id, otpCode);
-    await logEvent({
-      envelopeId: payload.envelopeId,
-      recipientEmail: payload.email,
-      eventType: "otp_verified",
-      ipAddress,
-    });
+    if (!user.edisclosure_accepted) {
+      throw new AppError("eDisclosure consent required before signing", 403);
+    }
   }
 
   // Step 2 — Fetch document + signing_mode + original hash
@@ -217,14 +208,29 @@ export async function completeSigningCeremony(
     metadata: { hash: preSignHash },
   });
 
-  // Step 3 — Get recipient's cert + key
-  if (!user?.cert_pem || !user?.encrypted_private_key) {
-    throw new AppError(
-      "Signer certificate not found. Please complete identity verification.",
-      403,
-    );
+  // Step 3 — Resolve cert + key
+  // Registered users: their own leaf cert issued at SES/AES upgrade.
+  // External signers: platform signing cert (loaded at startup).
+  let certPem: string;
+  let privateKeyPem: string;
+
+  if (isExternalSigner) {
+    const platformKeys = getPlatformSigningKeys();
+    if (!platformKeys) {
+      throw new AppError("Platform signing keys not available — please retry later", 503);
+    }
+    certPem = platformKeys.certPem;
+    privateKeyPem = platformKeys.keyPem;
+  } else {
+    if (!user.cert_pem || !user.encrypted_private_key) {
+      throw new AppError(
+        "Signer certificate not found. Please complete identity verification.",
+        403,
+      );
+    }
+    certPem = user.cert_pem;
+    privateKeyPem = decryptPrivateKey(user.encrypted_private_key);
   }
-  const privateKeyPem = decryptPrivateKey(user.encrypted_private_key);
 
   // Step 4 — Get fields for this recipient
   const { rows: signatureFields } = await query<any>(
@@ -257,35 +263,51 @@ export async function completeSigningCeremony(
 
   const appearance = {
     signerName: recipient.full_name,
-    signerEmail: user.email,
-    caName: intCA.cert.subject.getField("CN")?.value || orgName,
+    signerEmail: isExternalSigner ? payload.email : user.email,
+    caName: isExternalSigner
+      ? "InfoSign Platform Signer"
+      : (intCA?.cert.subject.getField("CN")?.value || orgName),
     timestamp: new Date(),
-    reason: "I approve this document",
+    reason: isExternalSigner
+      ? "Signed via InfoSign platform (external signer)"
+      : "I approve this document",
   };
 
   // Step 5 — Embed into PDF
-  // SINGLE: recipient's own PKCS#7 applied now — one valid signature in Acrobat.
-  // MULTI:  visual stamp only — Platform CA applies the final PKCS#7 after all
-  //         recipients have signed (in the cocQueue worker).
+  // Registered SINGLE: recipient's own PKCS#7 applied now.
+  // Registered MULTI:  visual stamp only — Platform CA seals after all sign (cocQueue).
+  // External SINGLE:   visual stamp with platform cert + platform PKCS#7 applied now.
+  // External MULTI:    visual stamp with platform cert — cocQueue applies PKCS#7 after all sign.
   const signingMode: string = docs[0].signing_mode ?? "SINGLE";
   let signedPdfBuffer: Buffer;
 
-  if (signingMode === "SINGLE") {
-    signedPdfBuffer = await embedSignatureIntoPDF(
-      docBuffer,
-      user.cert_pem,
-      privateKeyPem,
-      fieldsForEmbed,
-      appearance,
-    );
+  if (isExternalSigner) {
+    if (signingMode === "SINGLE") {
+      // Draw visual stamp then apply platform PKCS#7 immediately
+      const visualBuffer = await drawVisualSignatureOnly(docBuffer, certPem, fieldsForEmbed, appearance);
+      signedPdfBuffer = await applyPkcs7Signature(visualBuffer, certPem, privateKeyPem, appearance);
+    } else {
+      // MULTI — visual stamp only; cocQueue applies platform PKCS#7 when all sign
+      signedPdfBuffer = await drawVisualSignatureOnly(docBuffer, certPem, fieldsForEmbed, appearance);
+    }
   } else {
-    // MULTI — draw visual stamp only, no PKCS#7
-    signedPdfBuffer = await drawVisualSignatureOnly(
-      docBuffer,
-      user.cert_pem,
-      fieldsForEmbed,
-      appearance,
-    );
+    if (signingMode === "SINGLE") {
+      signedPdfBuffer = await embedSignatureIntoPDF(
+        docBuffer,
+        certPem,
+        privateKeyPem,
+        fieldsForEmbed,
+        appearance,
+      );
+    } else {
+      // MULTI — draw visual stamp only, no PKCS#7
+      signedPdfBuffer = await drawVisualSignatureOnly(
+        docBuffer,
+        certPem,
+        fieldsForEmbed,
+        appearance,
+      );
+    }
   }
 
   // Save updated PDF (overwrite encrypted)
@@ -322,7 +344,7 @@ export async function completeSigningCeremony(
     recipientEmail: payload.email,
     eventType: "identity_verified",
     ipAddress,
-    metadata: { identityLevel: user.identity_level },
+    metadata: { identityLevel: isExternalSigner ? "EXTERNAL" : user.identity_level },
   });
 
   const { emitEnvelopeEvent } = await import("../../index");

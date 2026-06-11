@@ -12,6 +12,69 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
 
 type SigningStep = 'loading' | 'edisclosure' | 'view' | 'done' | 'error' | 'already-signed';
 
+// ── eDisclosure Screen ───────────────────────────────────────────────────────
+function EDisclosureScreen({ onAccept, onDecline }: { onAccept: () => void; onDecline: () => void }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4">
+      <div className="bg-white rounded-2xl border border-gray-100 shadow-card p-8 max-w-lg w-full">
+        {/* Header */}
+        <div className="flex items-center gap-3 mb-6">
+          <div className="w-11 h-11 bg-brand-50 rounded-xl flex items-center justify-center flex-shrink-0">
+            <svg className="w-5.5 h-5.5 text-brand-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+          </div>
+          <div>
+            <h2 className="text-lg font-bold text-gray-900 tracking-tight">Electronic Signature Consent</h2>
+            <p className="text-xs text-gray-500 mt-0.5">Review and accept before signing</p>
+          </div>
+        </div>
+
+        {/* Summary bullets */}
+        <div className="space-y-2.5 mb-4">
+          {[
+            'Your electronic signature is legally equivalent to a handwritten signature.',
+            'This document will be cryptographically signed using PKI (PKCS#7 / ISO 32000).',
+            'A Certificate of Completion will be issued upon all parties signing.',
+          ].map((point, i) => (
+            <div key={i} className="flex items-start gap-2.5">
+              <div className="w-4 h-4 rounded-full bg-brand-50 border border-brand-200 flex items-center justify-center flex-shrink-0 mt-0.5">
+                <svg className="w-2.5 h-2.5 text-brand-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7"/></svg>
+              </div>
+              <p className="text-sm text-gray-600 leading-relaxed">{point}</p>
+            </div>
+          ))}
+        </div>
+
+        {/* Full text expand */}
+        <div className="border border-gray-100 rounded-xl overflow-hidden mb-5">
+          <button
+            onClick={() => setExpanded(v => !v)}
+            className="w-full flex items-center justify-between px-4 py-3 text-sm font-medium text-gray-600 hover:bg-gray-50 transition-colors"
+          >
+            <span>Electronic Records & Signatures Disclosure</span>
+            <svg className={`w-4 h-4 text-gray-400 transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7"/></svg>
+          </button>
+          {expanded && (
+            <div className="px-4 pb-4 text-sm text-gray-500 leading-relaxed border-t border-gray-50 pt-3 bg-gray-50">
+              <p>You are about to electronically sign a legally binding document. By clicking "Accept &amp; Continue", you consent to the use of electronic signatures and records in place of traditional paper documents and handwritten signatures. Your electronic signature has the same legal effect, validity, and enforceability as a handwritten signature to the extent permitted by law.</p>
+              <p className="mt-2">You confirm that you have reviewed the document, understand its contents, and agree to sign it electronically using the InfoSign platform. You acknowledge that a complete audit trail, including timestamps and IP addresses, will be recorded.</p>
+            </div>
+          )}
+        </div>
+
+        <div className="flex gap-3">
+          <button className="btn-secondary flex-shrink-0" onClick={onDecline}>Decline</button>
+          <button className="btn-primary flex-1 justify-center" onClick={onAccept}>
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7"/></svg>
+            Accept &amp; Continue
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+
 export function SigningCeremony() {
   const { token } = useParams<{ token: string }>();
   const [step, setStep] = useState<SigningStep>('loading');
@@ -21,8 +84,6 @@ export function SigningCeremony() {
   const [captureFieldId, setCaptureFieldId] = useState<string | null>(null);
   const [declineMode, setDeclineMode] = useState(false);
   const [declineReason, setDeclineReason] = useState('');
-  const [otpRequired, setOtpRequired] = useState(false);
-  const [otpCode, setOtpCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [activePage, setActivePage] = useState(1);
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
@@ -47,7 +108,17 @@ export function SigningCeremony() {
         }
         if (res.data.recipient?.status === 'SIGNED') {
           setStep('already-signed');
-        } else if (!res.data.userRecord?.edisclosure_accepted) {
+        } else if (!res.data.identityGate?.canSign) {
+          // Registered user who doesn't yet have the required identity level
+          const current: string = res.data.identityGate?.current || 'NONE';
+          const required: string = res.data.identityGate?.required || 'AES';
+          setErrorMsg(
+            `This document requires ${required} identity verification. Your current level is ${current}. Please log in to your InfoSign account and complete the verification steps, then return to this link.`
+          );
+          setStep('error');
+        } else if (res.data.identityGate?.isExternalSigner || !res.data.userRecord?.edisclosure_accepted) {
+          // External signers always see eDisclosure (no DB record).
+          // Registered users see it only if they haven't accepted yet.
           setStep('edisclosure');
         } else {
           setStep('view');
@@ -90,7 +161,7 @@ export function SigningCeremony() {
     if (missing.length > 0) { toast.error(`Please sign all ${missing.length} required field(s)`); return; }
     setSubmitting(true);
     try {
-      await signingApi.complete(token, signatureData, otpRequired ? otpCode : undefined);
+      await signingApi.complete(token, signatureData);
       setStep('done');
     } catch (err: any) {
       const status = err.response?.status;
@@ -98,9 +169,6 @@ export function SigningCeremony() {
       if (status === 410 || status === 401) {
         setStep('error');
         setErrorMsg('This signing link is invalid or has expired.');
-      } else if (msg.includes('OTP') || msg.includes('AES')) {
-        setOtpRequired(true);
-        toast.error('Please enter your OTP code to complete signing');
       } else {
         toast.error(msg);
       }
@@ -138,17 +206,34 @@ export function SigningCeremony() {
 
   // ── Error ────────────────────────────────────────────────────────────────
   if (step === 'error') {
+    const isIdentityError = errorMsg.includes('AES') || errorMsg.includes('phone verification') || errorMsg.includes('InfoSign account');
+    const needsRegister = errorMsg.includes('create an InfoSign account');
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4">
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-8 max-w-md w-full text-center">
-          <div className="w-14 h-14 bg-red-50 rounded-2xl flex items-center justify-center mx-auto mb-4">
-            <svg className="w-7 h-7 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
-            </svg>
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-card p-8 max-w-md w-full text-center">
+          <div className={`w-14 h-14 rounded-2xl flex items-center justify-center mx-auto mb-4 ${isIdentityError ? 'bg-amber-50' : 'bg-red-50'}`}>
+            {isIdentityError ? (
+              <svg className="w-7 h-7 text-amber-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+              </svg>
+            ) : (
+              <svg className="w-7 h-7 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+              </svg>
+            )}
           </div>
-          <h2 className="text-lg font-semibold text-gray-900 mb-2">Cannot Sign</h2>
+          <h2 className="text-lg font-semibold text-gray-900 mb-2">
+            {isIdentityError ? 'Identity Verification Required' : 'Cannot Sign'}
+          </h2>
           <p className="text-sm text-gray-500 mb-6 leading-relaxed">{errorMsg}</p>
-          <a href="/verify-identity" className="btn-primary">Complete Identity Verification</a>
+          {needsRegister ? (
+            <div className="flex flex-col gap-3">
+              <a href="/register" className="btn-primary justify-center">Create an Account</a>
+              <a href="/login" className="btn-secondary justify-center">Already have an account? Log in</a>
+            </div>
+          ) : isIdentityError ? (
+            <a href="/verify-identity" className="btn-primary">Complete Phone Verification →</a>
+          ) : null}
         </div>
       </div>
     );
@@ -158,7 +243,7 @@ export function SigningCeremony() {
   if (step === 'already-signed') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4">
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-8 max-w-md w-full text-center">
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-card p-8 max-w-md w-full text-center">
           <div className="w-14 h-14 bg-brand-50 rounded-2xl flex items-center justify-center mx-auto mb-4">
             <svg className="w-7 h-7 text-brand-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7"/>
@@ -175,7 +260,7 @@ export function SigningCeremony() {
   if (step === 'done') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4">
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-10 max-w-md w-full text-center">
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-card p-10 max-w-md w-full text-center">
           <div className="w-20 h-20 bg-brand-50 rounded-full flex items-center justify-center mx-auto mb-6 relative">
             <div className="absolute inset-0 rounded-full bg-brand-100 animate-ping opacity-30" />
             <svg className="w-10 h-10 text-brand-600 relative z-10" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -201,34 +286,22 @@ export function SigningCeremony() {
   // ── eDisclosure ──────────────────────────────────────────────────────────
   if (step === 'edisclosure') {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4">
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-8 max-w-lg w-full">
-          <div className="flex items-center gap-3 mb-5">
-            <div className="w-10 h-10 bg-brand-50 rounded-xl flex items-center justify-center flex-shrink-0">
-              <svg className="w-5 h-5 text-brand-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-            </div>
-            <div>
-              <h2 className="text-lg font-semibold text-gray-900">Electronic Signature Consent</h2>
-              <p className="text-xs text-gray-500">Review and accept before signing</p>
-            </div>
-          </div>
-          <div className="bg-gray-50 rounded-xl p-4 text-sm text-gray-600 max-h-48 overflow-y-auto mb-5 border border-gray-100 leading-relaxed">
-            <p className="font-semibold text-gray-800 mb-2">Electronic Records & Signatures Disclosure</p>
-            <p>You are about to electronically sign a legally binding document. By clicking "Accept & Continue", you consent to the use of electronic signatures and records. Your electronic signature has the same legal effect as a handwritten signature. You confirm that you have read the document and agree to sign electronically.</p>
-          </div>
-          <div className="flex gap-3">
-            <button className="btn-secondary flex-shrink-0" onClick={() => { setDeclineMode(true); setStep('view'); }}>Decline</button>
-            <button className="btn-primary flex-1" onClick={async () => {
-              try {
-                const api = await import('../api/client');
-                await api.default.post('/auth/edisclosure');
-                setStep('view');
-                toast.success('eDisclosure accepted');
-              } catch { toast.error('Failed to accept eDisclosure'); }
-            }}>Accept & Continue</button>
-          </div>
-        </div>
-      </div>
+      <EDisclosureScreen onAccept={async () => {
+        // External signers have no InfoSign account — just proceed locally.
+        // Registered users whose edisclosure_accepted is still false record it in the DB.
+        const isExternal = context?.identityGate?.isExternalSigner;
+        if (isExternal) {
+          setStep('view');
+          toast.success('eDisclosure accepted');
+          return;
+        }
+        try {
+          const api = await import('../api/client');
+          await api.default.post('/auth/edisclosure');
+          setStep('view');
+          toast.success('eDisclosure accepted');
+        } catch { toast.error('Failed to accept eDisclosure'); }
+      }} onDecline={() => { setDeclineMode(true); setStep('view'); }} />
     );
   }
 
@@ -246,7 +319,19 @@ export function SigningCeremony() {
     <div className="min-h-screen bg-gray-50 flex flex-col">
 
       {/* ── Top bar ── */}
-      <div className="bg-white border-b border-gray-100 sticky top-0 z-20" style={{ boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
+      <div className="bg-white border-b border-gray-100 shadow-card sticky top-0 z-20">
+        {/* PKI trust strip */}
+        <div className="bg-brand-600/[.04] border-b border-brand-100 py-1.5">
+          <div className="max-w-6xl mx-auto px-4 flex items-center gap-2">
+            <svg className="w-3 h-3 text-brand-600 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+            <span className="text-[11px] font-semibold text-brand-700">Secured by InfoSign PKI</span>
+            <span className="text-gray-300 text-xs">·</span>
+            <span className="text-[11px] text-gray-500">SHA-256 + RSA-2048</span>
+            <span className="text-gray-300 text-xs">·</span>
+            <span className="text-[11px] text-gray-500">PKCS#7 / ISO 32000</span>
+          </div>
+        </div>
+
         <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -258,46 +343,36 @@ export function SigningCeremony() {
             <p className="text-xs text-gray-400 mt-0.5 ml-8">{context?.recipient?.user_email}</p>
           </div>
 
-          {/* Progress indicator */}
+          {/* Progress indicator — "Step X of Y" */}
           {captureFields.length > 0 && (
-            <div className="hidden sm:flex items-center gap-3">
-              <div className="flex items-center gap-1.5">
+            <div className="hidden sm:flex items-center gap-2.5">
+              <div className="flex items-center gap-1">
                 {captureFields.map((_: any, i: number) => (
-                  <div key={i} className={`w-2 h-2 rounded-full transition-colors ${i < signedCount ? 'bg-brand-500' : 'bg-gray-200'}`} />
+                  <div key={i} className={`rounded-full transition-all duration-200 ${
+                    i < signedCount ? 'w-2 h-2 bg-brand-500' : 'w-2 h-2 bg-gray-200'
+                  }`} />
                 ))}
               </div>
-              <span className="text-xs font-medium text-gray-500">
-                {signedCount}/{captureFields.length} signature{captureFields.length !== 1 ? 's' : ''} captured
+              <span className="text-xs font-semibold text-gray-600">
+                {signedCount} / {captureFields.length}
               </span>
+              {remaining > 0 && (
+                <span className="badge badge-amber">{remaining} remaining</span>
+              )}
             </div>
           )}
 
           <div className="flex items-center gap-2 flex-shrink-0">
             <button className="btn-secondary text-sm py-2" onClick={() => setDeclineMode(!declineMode)}>Decline</button>
-            {otpRequired && (
-              <input
-                className="input text-sm py-2 w-28"
-                placeholder="OTP Code"
-                value={otpCode}
-                onChange={e => setOtpCode(e.target.value)}
-                maxLength={6}
-              />
-            )}
             <button
               className="btn-primary text-sm py-2"
               onClick={handleComplete}
               disabled={!allSigned || submitting}
             >
               {submitting ? (
-                <span className="flex items-center gap-1.5">
-                  <span className="w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin"/>
-                  Submitting…
-                </span>
+                <><span className="w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin"/>Submitting…</>
               ) : allSigned ? (
-                <span className="flex items-center gap-1.5">
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7"/></svg>
-                  Finish Signing
-                </span>
+                <><svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7"/></svg>Finish Signing</>
               ) : remaining === 1 ? 'Sign 1 more field' : `Sign ${remaining} more fields`}
             </button>
           </div>
@@ -324,7 +399,7 @@ export function SigningCeremony() {
       <div className="flex-1 max-w-6xl mx-auto px-4 py-5 w-full grid grid-cols-1 lg:grid-cols-3 gap-5">
 
         {/* PDF viewer with field overlays */}
-        <div className="lg:col-span-2 bg-white rounded-2xl border border-gray-100 overflow-hidden" style={{ boxShadow: '0 1px 4px rgba(0,0,0,0.04)' }}>
+        <div className="lg:col-span-2 bg-white rounded-2xl border border-gray-100 shadow-card overflow-hidden">
           <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
             <h2 className="font-semibold text-gray-900 text-sm flex items-center gap-2">
               <svg className="w-4 h-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
@@ -435,7 +510,7 @@ export function SigningCeremony() {
         </div>
 
         {/* Signature fields panel */}
-        <div className="bg-white rounded-2xl border border-gray-100 overflow-hidden flex flex-col" style={{ boxShadow: '0 1px 4px rgba(0,0,0,0.04)' }}>
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-card overflow-hidden flex flex-col">
           <div className="px-4 py-3 border-b border-gray-100">
             <h2 className="font-semibold text-gray-900 text-sm">Your Fields</h2>
             <p className="text-xs text-gray-400 mt-0.5">{fields.length} field{fields.length !== 1 ? 's' : ''} to complete</p>

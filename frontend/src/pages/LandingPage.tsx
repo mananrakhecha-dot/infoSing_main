@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react"
+import React, { useEffect, useRef, useState, lazy } from "react"
 import { motion, useScroll, useTransform } from "framer-motion"
 import { Link } from "react-router-dom"
 import {
@@ -9,7 +9,12 @@ import {
 import { Button } from "../components/ui/button"
 import { Card, CardContent } from "../components/ui/card"
 import { cn } from "../lib/utils"
-import confetti from "canvas-confetti"
+
+// Lazy load canvas-confetti — only fires on button click, not on page load
+const fireConfetti = async () => {
+  const confetti = (await import("canvas-confetti")).default;
+  confetti({ particleCount: 120, spread: 80, origin: { y: 0.6 } });
+};
 
 // ── Navbar ─────────────────────────────────────────────────────────────────
 // Single row: logo left | floating pill center | CTAs right
@@ -526,7 +531,7 @@ function FeaturesSection() {
           <h2 className="text-4xl sm:text-5xl font-bold text-white mb-4">
             Everything you need
           </h2>
-          <p className="text-lg text-gray-400 max-w-2xl mx-auto">
+          <p className="text-lg text-gray-300 max-w-2xl mx-auto">
             Powerful tools built for modern document workflows — from startup to enterprise.
           </p>
         </motion.div>
@@ -546,7 +551,7 @@ function FeaturesSection() {
                   {f.icon}
                 </div>
                 <h3 className="text-lg font-semibold text-white">{f.title}</h3>
-                <p className="text-gray-400 leading-relaxed text-sm">{f.description}</p>
+                <p className="text-gray-300 leading-relaxed text-sm">{f.description}</p>
               </div>
             </motion.div>
           ))}
@@ -1032,19 +1037,22 @@ function PricingSection() {
     setIsMonthly(!isMonthly)
     if (toAnnual && switchRef.current) {
       const rect = switchRef.current.getBoundingClientRect()
-      confetti({
-        particleCount: 50,
-        spread: 60,
-        origin: {
-          x: (rect.left + rect.width / 2) / window.innerWidth,
-          y: (rect.top + rect.height / 2) / window.innerHeight,
-        },
-        colors: ["#16a34a", "#bbf7d0", "#dcfce7", "#4ade80"],
-        ticks: 200,
-        gravity: 1.2,
-        decay: 0.94,
-        startVelocity: 30,
-        shapes: ["circle"],
+      // Lazy load confetti only when needed
+      import("canvas-confetti").then(({ default: confetti }) => {
+        confetti({
+          particleCount: 50,
+          spread: 60,
+          origin: {
+            x: (rect.left + rect.width / 2) / window.innerWidth,
+            y: (rect.top + rect.height / 2) / window.innerHeight,
+          },
+          colors: ["#16a34a", "#bbf7d0", "#dcfce7", "#4ade80"],
+          ticks: 200,
+          gravity: 1.2,
+          decay: 0.94,
+          startVelocity: 30,
+          shapes: ["circle"],
+        })
       })
     }
   }
@@ -1195,7 +1203,7 @@ function CTASection() {
           <h2 className="text-4xl sm:text-5xl font-bold text-white mb-6 leading-tight">
             Ready to go paperless?
           </h2>
-          <p className="text-xl text-gray-400 mb-10 max-w-xl mx-auto">
+          <p className="text-xl text-gray-300 mb-10 max-w-xl mx-auto">
             Join thousands of businesses already using InfoSign to sign documents faster and more securely.
           </p>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
@@ -1206,7 +1214,7 @@ function CTASection() {
               </Button>
             </Link>
             <Link to="/login">
-              <Button size="lg" variant="outline" className="px-8 py-6 text-base border-gray-700 text-gray-300 hover:bg-gray-800 hover:text-white">
+              <Button size="lg" variant="outline" className="px-8 py-6 text-base border-gray-500 text-white hover:bg-gray-800 hover:text-white">
                 Sign In
               </Button>
             </Link>
@@ -1228,7 +1236,7 @@ function Footer() {
             <div className="w-7 h-7 bg-brand-600 rounded-lg flex items-center justify-center">
               <FileText className="w-3.5 h-3.5 text-white" />
             </div>
-            <span className="text-sm font-semibold text-gray-400">InfoSign</span>
+            <span className="text-sm font-semibold text-gray-300">InfoSign</span>
           </div>
           <p className="text-sm text-gray-600">© {new Date().getFullYear()} InfoSign. All rights reserved.</p>
           <div className="flex items-center gap-6">

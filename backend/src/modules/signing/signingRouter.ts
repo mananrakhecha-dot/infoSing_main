@@ -39,8 +39,8 @@ router.post('/:token/complete', async (req: Request, res: Response, next: NextFu
     const ip = req.ip || req.socket?.remoteAddress || '';
     const ua = req.headers['user-agent'] || '';
     const signingIp = (req.headers['x-forwarded-for'] as string || ip || 'unknown').split(',')[0].trim();
-    const { signature_data, otp_code } = req.body;
-    await completeSigningCeremony(req.params.token, signature_data || {}, ip, ua, otp_code, signingIp);
+    const { signature_data } = req.body;
+    await completeSigningCeremony(req.params.token, signature_data || {}, ip, ua, signingIp);
     res.json({ message: 'Document signed successfully' });
   } catch (err) { next(err); }
 });

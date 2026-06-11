@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Layout } from '../components/Layout';
 import { StatusBadge } from '../components/StatusBadge';
@@ -142,12 +142,12 @@ function StatusDropdown({ value, counts, onChange }: {
     return () => document.removeEventListener('mousedown', h);
   }, []);
 
-  const options: { key: StatusFilter; label: string; dot: string; count?: number }[] = [
-    { key: 'all',       label: 'All envelopes', dot: '#9ca3af', count: Object.values(counts).reduce((a,b)=>a+b,0) },
-    { key: 'COMPLETED', label: 'Completed',     dot: '#16a34a', count: counts.COMPLETED || 0 },
-    { key: 'SENT',      label: 'Sent',          dot: '#2563eb', count: (counts.SENT||0)+(counts.DELIVERED||0) },
-    { key: 'DRAFT',     label: 'Draft',         dot: '#9ca3af', count: counts.DRAFT || 0 },
-    { key: 'important', label: '⭐ Important',  dot: '#d97706' },
+  const options: { key: StatusFilter; label: string; dotClass: string; count?: number }[] = [
+    { key: 'all',       label: 'All envelopes', dotClass: 'bg-gray-400',    count: Object.values(counts).reduce((a,b)=>a+b,0) },
+    { key: 'COMPLETED', label: 'Completed',     dotClass: 'bg-brand-500',   count: counts.COMPLETED || 0 },
+    { key: 'SENT',      label: 'In Progress',   dotClass: 'bg-blue-500',    count: (counts.SENT||0)+(counts.DELIVERED||0) },
+    { key: 'DRAFT',     label: 'Draft',         dotClass: 'bg-gray-400',    count: counts.DRAFT || 0 },
+    { key: 'important', label: '⭐ Important',  dotClass: 'bg-amber-400' },
   ];
 
   const active = options.find(o => o.key === value);
@@ -179,7 +179,7 @@ function StatusDropdown({ value, counts, onChange }: {
                 className={`w-full flex items-center justify-between px-3 py-2 text-xs text-left transition-colors hover:bg-gray-50 ${value === opt.key ? 'bg-brand-50' : ''}`}
               >
                 <span className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: opt.dot }}/>
+                  <span className={`w-2 h-2 rounded-full flex-shrink-0 ${opt.dotClass}`}/>
                   {opt.label}
                 </span>
                 <span className="flex items-center gap-1.5">
@@ -351,10 +351,21 @@ export function Dashboard() {
   const [recipF,     setRecipF]     = useState('');
   const [dateF,      setDateF]      = useState<DateFilter | null>(null);
 
+  // Guard against setState on an unmounted component.
+  // Effect body resets to true on every (re-)mount so React 18 Strict Mode
+  // double-invocation doesn't leave the ref stuck at false before the fetch resolves.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
   const fetchEnvelopes = useCallback(async () => {
-    try { const res = await envelopeApi.list(); setEnvelopes(res.data); }
-    catch { /* ignore */ }
-    finally { setLoading(false); }
+    try {
+      const res = await envelopeApi.list();
+      if (mountedRef.current) setEnvelopes(res.data);
+    } catch { /* ignore */ }
+    finally { if (mountedRef.current) setLoading(false); }
   }, []);
 
   useEffect(() => { fetchEnvelopes(); }, [fetchEnvelopes]);
@@ -362,8 +373,9 @@ export function Dashboard() {
   useEffect(() => {
     if (!user) return;
     joinDashboard(user.id);
-    const off = on('envelope:update', () => { fetchEnvelopes(); toast('Envelope status updated'); });
-    return off;
+    const offSigned    = on('envelope:recipient_signed', () => { fetchEnvelopes(); toast('A recipient just signed'); });
+    const offCompleted = on('envelope:completed', () => { fetchEnvelopes(); toast.success('Envelope completed! 🎉'); });
+    return () => { offSigned(); offCompleted(); };
   }, [user, joinDashboard, on, fetchEnvelopes]);
 
   const statusCounts = envelopes.reduce((acc, e) => {
@@ -403,37 +415,33 @@ export function Dashboard() {
   const hasFilters = searchQ || statusF !== 'all' || recipF || dateF;
 
   // ── Filtered + sorted envelopes ─────────────────────────────────────────────
-  const displayEnvelopes = envelopes
-    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-    .filter(e => {
-      // Status / important
-      if (statusF === 'important') { if (!important.has(e.id)) return false; }
-      else if (statusF !== 'all') { if (e.status !== statusF) return false; }
-      // Date
-      if (dateF) {
-        const ed = new Date(e.created_at).setHours(0,0,0,0);
-        const fd = new Date(dateF.date).setHours(0,0,0,0);
-        if (dateF.mode === 'after'  && ed <= fd) return false;
-        if (dateF.mode === 'before' && ed >= fd) return false;
-        if (dateF.mode === 'on'     && ed !== fd) return false;
-      }
-      // Subject search
-      if (searchQ && !e.subject.toLowerCase().includes(searchQ.toLowerCase())) return false;
-      return true;
-    })
-    // Recipient filter is applied below after enriching with recipient data
-    .slice(0, hasFilters ? undefined : RECENT_LIMIT)
-    .map(e => ({ ...e, important: important.has(e.id) }));
-
-  // Note: recipF filter is approximate — filters by subject fallback since
-  // recipient emails are not in the list API response. Full recipient filter
-  // works on EnvelopeDetail page where full data is available.
-  const finalEnvelopes = recipF
-    ? displayEnvelopes.filter(e => e.subject.toLowerCase().includes(recipF.toLowerCase()) || recipF === recipF)
-    : displayEnvelopes;
-
-  // We show all filtered results; only limit when no filters active
-  const shownEnvelopes = hasFilters ? displayEnvelopes : displayEnvelopes;
+  // Memoised: only recomputes when data or any filter changes, not on every keystroke render.
+  // Note: recipF filters by subject as a proxy — recipient emails aren't in the list API response.
+  const shownEnvelopes = useMemo(() =>
+    [...envelopes]                        // spread — never mutate state array
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+      .filter(e => {
+        // Status / important
+        if (statusF === 'important') { if (!important.has(e.id)) return false; }
+        else if (statusF !== 'all') { if (e.status !== statusF) return false; }
+        // Date
+        if (dateF) {
+          const ed = new Date(e.created_at).setHours(0,0,0,0);
+          const fd = new Date(dateF.date).setHours(0,0,0,0);
+          if (dateF.mode === 'after'  && ed <= fd) return false;
+          if (dateF.mode === 'before' && ed >= fd) return false;
+          if (dateF.mode === 'on'     && ed !== fd) return false;
+        }
+        // Subject search
+        if (searchQ && !e.subject.toLowerCase().includes(searchQ.toLowerCase())) return false;
+        // Recipient filter (approximate — matches against subject)
+        if (recipF && !e.subject.toLowerCase().includes(recipF.toLowerCase())) return false;
+        return true;
+      })
+      .slice(0, hasFilters ? undefined : RECENT_LIMIT)
+      .map(e => ({ ...e, important: important.has(e.id) })),
+    [envelopes, statusF, dateF, searchQ, recipF, important, hasFilters]
+  );
 
   const sentCount = (statusCounts.SENT||0) + (statusCounts.DELIVERED||0);
   const completedCount = statusCounts.COMPLETED || 0;
@@ -496,49 +504,42 @@ export function Dashboard() {
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
           {[
             {
-              label: 'Total Envelopes', value: envelopes.length, sub: 'All time',
-              icon: <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>,
-              iconBg: 'bg-gray-100', iconColor: 'text-gray-500', numColor: 'text-gray-900',
-              bar: 'bg-gray-400', pct: 100, onClick: null,
+              label: 'Total',        value: envelopes.length, sub: 'All time',
+              accent: 'bg-gray-400', bar: 'bg-gray-300',    numColor: 'text-gray-900',
+              pct: 100, onClick: null,
             },
             {
-              label: 'Sent', value: sentCount, sub: 'Awaiting signatures',
-              icon: <path strokeLinecap="round" strokeLinejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/>,
-              iconBg: 'bg-blue-50', iconColor: 'text-blue-600', numColor: 'text-blue-700',
-              bar: 'bg-blue-500', pct: Math.round(sentCount / total * 100),
+              label: 'In Progress',  value: sentCount,         sub: 'Awaiting signatures',
+              accent: 'bg-blue-500', bar: 'bg-blue-400',   numColor: 'text-blue-700',
+              pct: Math.round(sentCount / total * 100),
               onClick: () => setStatusF('SENT'),
             },
             {
-              label: 'Completed', value: completedCount, sub: 'Fully signed',
-              icon: <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>,
-              iconBg: 'bg-brand-50', iconColor: 'text-brand-600', numColor: 'text-brand-700',
-              bar: 'bg-brand-500', pct: Math.round(completedCount / total * 100),
+              label: 'Completed',    value: completedCount,    sub: 'Fully signed',
+              accent: 'bg-brand-500',bar: 'bg-brand-400',  numColor: 'text-brand-700',
+              pct: Math.round(completedCount / total * 100),
               onClick: () => setStatusF('COMPLETED'),
             },
             {
-              label: 'Drafts', value: draftCount, sub: 'Not yet sent',
-              icon: <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>,
-              iconBg: 'bg-amber-50', iconColor: 'text-amber-600', numColor: 'text-amber-700',
-              bar: 'bg-amber-400', pct: Math.round(draftCount / total * 100),
+              label: 'Drafts',       value: draftCount,        sub: 'Not yet sent',
+              accent: 'bg-amber-500',bar: 'bg-amber-400',  numColor: 'text-amber-700',
+              pct: Math.round(draftCount / total * 100),
               onClick: () => setStatusF('DRAFT'),
             },
-          ].map((s, i) => (
+          ].map((s) => (
             <div
               key={s.label}
               onClick={s.onClick ?? undefined}
-              className={`bg-white rounded-2xl border border-gray-100 p-4 transition-all duration-200 ${s.onClick ? 'cursor-pointer hover:shadow-md hover:border-gray-200 hover:-translate-y-0.5' : ''}`}
-              style={{ animationDelay: `${i * 60}ms` }}
+              className={`relative bg-white rounded-2xl border border-gray-100 shadow-card overflow-hidden
+                          pl-5 pr-4 py-4 transition-all duration-200
+                          ${s.onClick ? 'cursor-pointer hover:shadow-card-hover hover:border-gray-200 hover:-translate-y-0.5' : ''}`}
             >
-              <div className="flex items-center justify-between mb-3">
-                <div className={`w-9 h-9 rounded-xl ${s.iconBg} flex items-center justify-center`}>
-                  <svg className={`w-4.5 h-4.5 ${s.iconColor}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>{s.icon}</svg>
-                </div>
-                <span className="text-xs font-medium text-gray-400">{s.pct}%</span>
-              </div>
-              <p className={`text-2xl font-bold tracking-tight ${s.numColor}`}>{s.value}</p>
-              <p className="text-xs font-semibold text-gray-700 mt-0.5">{s.label}</p>
-              <p className="text-[11px] text-gray-400">{s.sub}</p>
-              <div className="mt-3 h-1 bg-gray-100 rounded-full overflow-hidden">
+              {/* Left accent bar */}
+              <div className={`absolute left-0 top-0 bottom-0 w-[3px] rounded-l-2xl ${s.accent}`} />
+              <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-2">{s.label}</p>
+              <p className={`text-3xl font-bold tracking-tight leading-none ${s.numColor}`}>{s.value}</p>
+              <p className="text-xs text-gray-400 mt-1">{s.sub}</p>
+              <div className="mt-3 h-[3px] bg-gray-100 rounded-full overflow-hidden">
                 <div className={`h-full ${s.bar} rounded-full transition-all duration-700`} style={{ width: `${s.pct}%` }} />
               </div>
             </div>
@@ -546,7 +547,7 @@ export function Dashboard() {
         </div>
 
         {/* ── Envelope table ── */}
-        <div className="bg-white rounded-2xl border border-gray-100 overflow-visible" style={{ boxShadow: '0 1px 4px rgba(0,0,0,0.04)' }}>
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-card overflow-visible">
 
           {/* Table toolbar */}
           <div className="px-5 py-4 border-b border-gray-100">
@@ -587,29 +588,32 @@ export function Dashboard() {
 
             {hasFilters && (
               <div className="flex items-center gap-2 flex-wrap mt-3">
-                <span className="text-xs text-gray-400 font-medium">Active filters:</span>
+                <span className="text-xs text-gray-400 font-medium">Active:</span>
                 {statusF !== 'all' && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-brand-50 text-brand-700 text-xs font-medium border border-brand-100">
+                  <span className="badge badge-green">
                     {statusF === 'important' ? '⭐ Important' : statusF}
-                    <button onClick={() => setStatusF('all')} className="ml-0.5 opacity-60 hover:opacity-100 leading-none">×</button>
+                    <button onClick={() => setStatusF('all')} className="ml-0.5 opacity-60 hover:opacity-100 leading-none" aria-label="Remove status filter">×</button>
                   </span>
                 )}
                 {recipF && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-purple-50 text-purple-700 text-xs font-medium border border-purple-100">
-                    {recipF}
-                    <button onClick={() => setRecipF('')} className="ml-0.5 opacity-60 hover:opacity-100 leading-none">×</button>
+                  <span className="badge badge-violet">
+                    <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
+                    {recipF.length > 18 ? recipF.slice(0, 18) + '…' : recipF}
+                    <button onClick={() => setRecipF('')} className="ml-0.5 opacity-60 hover:opacity-100 leading-none" aria-label="Remove recipient filter">×</button>
                   </span>
                 )}
                 {dateF && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 text-xs font-medium border border-blue-100">
+                  <span className="badge badge-blue">
+                    <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
                     {dateF.mode} {new Date(dateF.date).toLocaleDateString('en-IN')}
-                    <button onClick={() => setDateF(null)} className="ml-0.5 opacity-60 hover:opacity-100 leading-none">×</button>
+                    <button onClick={() => setDateF(null)} className="ml-0.5 opacity-60 hover:opacity-100 leading-none" aria-label="Remove date filter">×</button>
                   </span>
                 )}
                 {searchQ && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-600 text-xs font-medium border border-gray-200">
+                  <span className="badge badge-gray">
+                    <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
                     "{searchQ}"
-                    <button onClick={() => setSearchQ('')} className="ml-0.5 opacity-60 hover:opacity-100 leading-none">×</button>
+                    <button onClick={() => setSearchQ('')} className="ml-0.5 opacity-60 hover:opacity-100 leading-none" aria-label="Remove search filter">×</button>
                   </span>
                 )}
               </div>
@@ -618,37 +622,44 @@ export function Dashboard() {
 
           {/* Table body */}
           {loading ? (
-            <div className="p-8 space-y-3">
-              {[1,2,3,4].map(i => (
-                <div key={i} className="flex items-center gap-4">
-                  <div className="skeleton h-4 w-48 rounded" />
-                  <div className="skeleton h-4 w-20 rounded" />
-                  <div className="skeleton h-4 w-16 rounded" />
-                  <div className="skeleton h-4 w-20 rounded ml-auto" />
+            <div className="divide-y divide-gray-50">
+              {[220, 180, 260, 200, 240].map((subjectW, i) => (
+                <div key={i} className="flex items-center gap-4 px-4 py-3.5">
+                  <div className="skeleton h-3.5 rounded flex-shrink-0" style={{ width: subjectW }} />
+                  <div className="skeleton h-5 w-20 rounded-full flex-shrink-0" />
+                  <div className="skeleton h-3.5 w-24 rounded flex-shrink-0" />
+                  <div className="skeleton h-3.5 w-16 rounded flex-shrink-0" />
+                  <div className="skeleton h-3.5 w-12 rounded ml-auto flex-shrink-0" />
                 </div>
               ))}
             </div>
           ) : envelopes.length === 0 ? (
-            <div className="py-16 text-center">
-              <div className="w-16 h-16 bg-gray-50 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                <svg className="w-8 h-8 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+            <div className="empty-state">
+              <div className="w-14 h-14 bg-gray-50 rounded-2xl flex items-center justify-center mb-4 border border-gray-100">
+                <svg className="w-7 h-7 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
                 </svg>
               </div>
-              <p className="text-base font-semibold text-gray-700 mb-1">No envelopes yet</p>
-              <p className="text-sm text-gray-400 mb-5">Create your first envelope to get started</p>
-              <Link to="/envelopes/new" className="btn-primary">Create Envelope</Link>
+              <p className="text-base font-semibold text-gray-800 mb-1">No envelopes yet</p>
+              <p className="text-sm text-gray-400 mb-5 max-w-xs">Create your first envelope to start collecting signatures</p>
+              <Link to="/envelopes/new" className="btn-primary">
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4"/></svg>
+                Create Envelope
+              </Link>
             </div>
           ) : shownEnvelopes.length === 0 ? (
-            <div className="py-16 text-center">
-              <div className="w-16 h-16 bg-gray-50 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                <svg className="w-8 h-8 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+            <div className="empty-state">
+              <div className="w-14 h-14 bg-gray-50 rounded-2xl flex items-center justify-center mb-4 border border-gray-100">
+                <svg className="w-7 h-7 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
                 </svg>
               </div>
-              <p className="text-base font-semibold text-gray-700 mb-1">No results found</p>
-              <p className="text-sm text-gray-400 mb-4">Try adjusting your filters</p>
-              <button onClick={clearAllFilters} className="text-sm text-brand-600 hover:text-brand-700 font-medium">Clear all filters</button>
+              <p className="text-base font-semibold text-gray-800 mb-1">No envelopes match your filters</p>
+              <p className="text-sm text-gray-400 mb-4">Try broadening your search or removing a filter</p>
+              <button onClick={clearAllFilters} className="btn-secondary text-sm gap-1.5">
+                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                Clear all filters
+              </button>
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -732,9 +743,15 @@ export function Dashboard() {
           )}
 
           {!loading && !hasFilters && envelopes.length > RECENT_LIMIT && (
-            <div className="px-5 py-3.5 border-t border-gray-100 flex items-center justify-between">
-              <p className="text-xs text-gray-400">Showing {RECENT_LIMIT} of {envelopes.length} envelopes</p>
-              <button onClick={() => setStatusF('all')} className="text-xs text-brand-600 hover:text-brand-700 font-medium">View all →</button>
+            <div className="px-5 py-3.5 border-t border-gray-50 flex items-center justify-between bg-gray-50/40 rounded-b-2xl">
+              <p className="text-xs text-gray-400">Showing <span className="font-medium text-gray-600">{RECENT_LIMIT}</span> of <span className="font-medium text-gray-600">{envelopes.length}</span> envelopes</p>
+              <button
+                onClick={() => setStatusF('all')}
+                className="text-xs text-brand-600 hover:text-brand-700 font-semibold flex items-center gap-1 transition-colors"
+              >
+                View all
+                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7"/></svg>
+              </button>
             </div>
           )}
         </div>

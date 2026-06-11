@@ -13,16 +13,26 @@ function getTransporter(): nodemailer.Transporter {
     transporter = nodemailer.createTransport({
       host: process.env.SMTP_HOST || "localhost",
       port: parseInt(process.env.SMTP_PORT || "587"),
-      secure: false,
+      secure: false,           // STARTTLS on port 587
       auth: process.env.SMTP_USER
-        ? {
-            user: process.env.SMTP_USER,
-            pass: process.env.SMTP_PASS,
-          }
+        ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
         : undefined,
+      tls: {
+        rejectUnauthorized: false, // tolerate self-signed certs in dev
+      },
     });
   }
   return transporter;
+}
+
+/**
+ * The "from" address MUST be the authenticated SMTP account when using Gmail.
+ * Using any other address causes Gmail to reject or silently drop the email.
+ * Falls back to a generic InfoSign address only when SMTP_USER is not set.
+ */
+function senderAddress(displayName: string): string {
+  const addr = process.env.SMTP_USER || 'noreply@infosign.app';
+  return `"${displayName}" <${addr}>`;
 }
 
 export async function sendVerificationEmail(
@@ -44,9 +54,9 @@ export async function sendVerificationEmail(
   }
 
   await getTransporter().sendMail({
-    from: `"DocuSign" <noreply@${process.env.APP_BASE_URL?.replace(/https?:\/\//, "") || "digsign.app"}>`,
+    from: senderAddress("InfoSign"),
     to: email,
-    subject: "Verify your email address",
+    subject: "Verify your InfoSign email address",
     html,
   });
   return verifyUrl;
@@ -80,7 +90,7 @@ export async function sendSigningInvitation(
   }
 
   await getTransporter().sendMail({
-    from: `"DocuSign via ${senderName}" <noreply@digsign.app>`,
+    from: senderAddress(`InfoSign via ${senderName}`),
     to: recipientEmail,
     subject: `Please sign: ${subject}`,
     html,
@@ -163,7 +173,7 @@ export async function sendCompletionEmail(
   }
 
   await getTransporter().sendMail({
-    from: `"DocuSign" <noreply@${process.env.APP_BASE_URL?.replace(/https?:\/\//, "") || "digsign.app"}>`,
+    from: senderAddress("InfoSign"),
     to: email,
     subject: `Signing complete: ${subject}`,
     html,
@@ -190,7 +200,7 @@ export async function sendPasswordResetEmail(
                 <table cellpadding="0" cellspacing="0" style="margin:0 auto;">
                   <tr>
                     <td style="background:rgba(255,255,255,0.2);border-radius:10px;padding:8px 12px;">
-                      <span style="color:#ffffff;font-size:18px;font-weight:700;letter-spacing:-0.3px;">DocuSign</span>
+                      <span style="color:#ffffff;font-size:18px;font-weight:700;letter-spacing:-0.3px;">InfoSign</span>
                     </td>
                   </tr>
                 </table>
@@ -206,7 +216,7 @@ export async function sendPasswordResetEmail(
                   Hi ${name},
                 </p>
                 <p style="margin:0 0 28px 0;font-size:15px;color:#374151;line-height:1.7;">
-                  We received a request to reset the password for your DocuSign account associated with
+                  We received a request to reset the password for your InfoSign account associated with
                   <strong>${email}</strong>. Click the button below to set a new password.
                 </p>
                 <!-- CTA Button -->
@@ -240,7 +250,7 @@ export async function sendPasswordResetEmail(
             <tr>
               <td style="background:#f9fafb;padding:20px 40px;border-top:1px solid #f3f4f6;text-align:center;">
                 <p style="margin:0;font-size:12px;color:#9ca3af;">
-                  © ${new Date().getFullYear()} DocuSign Digital Signing Platform. All rights reserved.
+                  © ${new Date().getFullYear()} InfoSign Digital Signing Platform. All rights reserved.
                 </p>
               </td>
             </tr>
@@ -257,9 +267,65 @@ export async function sendPasswordResetEmail(
   }
 
   await getTransporter().sendMail({
-    from: `"DocuSign" <noreply@${process.env.APP_BASE_URL?.replace(/https?:\/\//, "") || "digsign.app"}>`,
+    from: senderAddress("InfoSign"),
     to: email,
-    subject: "Reset your DocuSign password",
+    subject: "Reset your InfoSign password",
+    html,
+  });
+}
+
+export async function sendOtpEmail(
+  email: string,
+  name: string,
+  otp: string,
+): Promise<void> {
+  const html = `
+    <!DOCTYPE html>
+    <html>
+    <head><meta charset="utf-8"></head>
+    <body style="margin:0;padding:0;background:#f9fafb;font-family:Arial,sans-serif;">
+      <table width="100%" cellpadding="0" cellspacing="0" style="background:#f9fafb;padding:40px 20px;">
+        <tr><td align="center">
+          <table width="480" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:12px;border:1px solid #e5e7eb;overflow:hidden;">
+            <tr>
+              <td style="background:#16a34a;padding:24px 32px;text-align:center;">
+                <span style="color:#ffffff;font-size:18px;font-weight:700;letter-spacing:-0.3px;">InfoSign</span>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:36px 40px;text-align:center;">
+                <h2 style="margin:0 0 8px;color:#111827;font-size:18px;font-weight:700;">Your Verification Code</h2>
+                <p style="margin:0 0 28px;font-size:14px;color:#6b7280;line-height:1.6;">
+                  Hi ${name}, enter this code to complete your phone verification.
+                </p>
+                <div style="display:inline-block;background:#f0fdf4;border:2px solid #16a34a;border-radius:12px;padding:20px 40px;margin-bottom:24px;">
+                  <span style="font-size:36px;font-weight:800;letter-spacing:10px;color:#15803d;font-family:monospace;">${otp}</span>
+                </div>
+                <p style="margin:0;font-size:13px;color:#9ca3af;">
+                  This code expires in <strong>10 minutes</strong>. Do not share it with anyone.
+                </p>
+              </td>
+            </tr>
+            <tr>
+              <td style="background:#f9fafb;padding:16px 32px;border-top:1px solid #f3f4f6;text-align:center;">
+                <p style="margin:0;font-size:12px;color:#9ca3af;">
+                  If you didn't request this code, ignore this email.
+                </p>
+              </td>
+            </tr>
+          </table>
+        </td></tr>
+      </table>
+    </body>
+    </html>
+  `;
+
+  console.log(`[OTP EMAIL] Sending OTP to ${email}`);
+
+  await getTransporter().sendMail({
+    from: senderAddress("InfoSign"),
+    to: email,
+    subject: `Your InfoSign verification code: ${otp}`,
     html,
   });
 }
@@ -291,7 +357,7 @@ export async function sendReminderEmail(
   }
 
   await getTransporter().sendMail({
-    from: `"DocuSign via ${senderName}" <noreply@digsign.app>`,
+    from: senderAddress(`InfoSign via ${senderName}`),
     to: recipientEmail,
     subject: `Reminder: Please sign ${subject}`,
     html,

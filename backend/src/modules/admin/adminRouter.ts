@@ -5,7 +5,6 @@ import crypto from 'crypto';
 import { requireAuth, requireAdmin } from '../../middleware/auth';
 import { query } from '../../db/pool';
 import { saveFile, readFile } from '../storage';
-import { promoteToAES } from '../auth/otpService';
 import { logEvent } from '../audit/auditService';
 import { AppError } from '../../middleware/errorHandler';
 
@@ -72,14 +71,6 @@ router.post('/id-reviews/:uploadId/approve', requireAuth, requireAdmin, async (r
     );
     if (!rows[0]) throw new AppError('Upload not found', 404);
 
-    // Check if phone is also verified — if so, promote to AES
-    const { rows: users } = await query<any>(
-      'SELECT phone_verified FROM users WHERE id=$1',
-      [rows[0].user_id]
-    );
-    if (users[0]?.phone_verified) {
-      await promoteToAES(rows[0].user_id);
-    }
     await logEvent({ eventType: 'id_approved', metadata: { uploadId: req.params.uploadId, reviewedBy: req.user!.userId } });
     res.json({ message: 'ID approved' });
   } catch (err) { next(err); }
@@ -103,9 +94,49 @@ router.post('/id-reviews/:uploadId/reject', requireAuth, requireAdmin, async (re
 router.get('/users', requireAuth, requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { rows } = await query<any>(
-      'SELECT id, email, full_name, role, identity_level, phone_verified, created_at FROM users ORDER BY created_at DESC'
+      'SELECT id, email, full_name, role, identity_level, phone_verified, email_verified, created_at FROM users ORDER BY created_at DESC'
     );
     res.json(rows);
+  } catch (err) { next(err); }
+});
+
+// Delete a user (admin only)
+router.delete('/users/:userId', requireAuth, requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { userId } = req.params;
+
+    // Guard: cannot delete yourself
+    if (userId === req.user!.userId)
+      throw new AppError('You cannot delete your own account', 400);
+
+    // Load target user
+    const { rows: targetRows } = await query<any>('SELECT id, email, full_name, role FROM users WHERE id=$1', [userId]);
+    if (!targetRows[0]) throw new AppError('User not found', 404);
+
+    // Guard: cannot delete another admin account
+    if (targetRows[0].role === 'admin')
+      throw new AppError('Admin accounts cannot be deleted', 403);
+
+    // Remove envelopes first — envelopes.sender_id has ON DELETE RESTRICT, so we must
+    // clear them before deleting the user. Cascade from envelopes handles
+    // envelope_documents → signature_fields and envelope_recipients → signature_fields.
+    await query('DELETE FROM envelopes WHERE sender_id=$1', [userId]);
+
+    // Delete the user — CASCADE handles: otp_sessions, id_uploads, refresh_tokens,
+    // password_reset_tokens.
+    await query('DELETE FROM users WHERE id=$1', [userId]);
+
+    await logEvent({
+      eventType: 'user_deleted',
+      metadata: {
+        deletedUserId: userId,
+        deletedEmail: targetRows[0].email,
+        deletedName: targetRows[0].full_name,
+        deletedBy: req.user!.userId,
+      },
+    });
+
+    res.json({ message: 'User deleted successfully' });
   } catch (err) { next(err); }
 });
 

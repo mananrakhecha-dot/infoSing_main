@@ -33,6 +33,7 @@ export interface EnvelopeDocument {
   file_path: string;
   sha256_hash: string;
   page_count: number;
+  document_type?: 'original' | 'certificate';
 }
 
 export interface Recipient {
@@ -113,11 +114,9 @@ export const signingApi = {
   complete: (
     token: string,
     signatureData: Record<string, string>,
-    otpCode?: string,
   ) =>
     api.post(`/sign/${token}/complete`, {
       signature_data: signatureData,
-      otp_code: otpCode,
     }),
   decline: (token: string, reason: string) =>
     api.post(`/sign/${token}/decline`, { reason }),
@@ -138,6 +137,7 @@ export const adminApi = {
   reject: (uploadId: string, reason: string) =>
     api.post(`/admin/id-reviews/${uploadId}/reject`, { reason }),
   listUsers: () => api.get("/admin/users"),
+  deleteUser: (userId: string) => api.delete(`/admin/users/${userId}`),
 };
 
 export const verifyApi = {

@@ -24,7 +24,8 @@ export interface AuditTimelineProps {
 
 interface EventConfig {
     title: (e: AuditEvent) => string;
-    color: string;
+    /** Tailwind bg-* class applied to the timeline dot */
+    bgClass: string;
     icon: string;
 }
 
@@ -34,28 +35,29 @@ function titleCase(str: string): string {
 
 const CONFIGS: Record<string, EventConfig> = {
     // Canonical event types (spec)
-    envelope_created: { title: () => 'Envelope Created', color: '#6b7280', icon: '📄' },
-    envelope_sent: { title: () => 'Sent to Recipient', color: '#3b82f6', icon: '✉️' },
-    document_viewed: { title: e => e.actor_name ? `Opened by ${e.actor_name}` : 'Document Viewed', color: '#8b5cf6', icon: '👁' },
-    signing_started: { title: e => e.actor_name ? `Signing started by ${e.actor_name}` : 'Signing Started', color: '#f97316', icon: '✏️' },
-    envelope_signed: { title: e => e.actor_name ? `Signed by ${e.actor_name}` : 'Document Signed', color: '#22c55e', icon: '✅' },
-    envelope_completed: { title: () => 'All parties signed', color: '#22c55e', icon: '🎉' },
-    certificate_generated: { title: () => 'Certificate generated', color: '#14b8a6', icon: '📜' },
-    envelope_voided: { title: () => 'Envelope voided', color: '#ef4444', icon: '✖' },
-    envelope_declined: { title: e => e.actor_name ? `Declined by ${e.actor_name}` : 'Signing Declined', color: '#ef4444', icon: '✖' },
-    recipient_bounced: { title: () => 'Email bounced', color: '#ef4444', icon: '⚠️' },
+    envelope_created:     { title: () => 'Envelope Created',                                                          bgClass: 'bg-gray-500',    icon: '📄' },
+    envelope_sent:        { title: () => 'Sent to Recipient',                                                         bgClass: 'bg-blue-500',    icon: '✉️' },
+    document_viewed:      { title: e => e.actor_name ? `Opened by ${e.actor_name}` : 'Document Viewed',               bgClass: 'bg-violet-500',  icon: '👁' },
+    signing_started:      { title: e => e.actor_name ? `Signing started by ${e.actor_name}` : 'Signing Started',      bgClass: 'bg-orange-500',  icon: '✏️' },
+    envelope_signed:      { title: e => e.actor_name ? `Signed by ${e.actor_name}` : 'Document Signed',               bgClass: 'bg-brand-500',   icon: '✅' },
+    envelope_completed:   { title: () => 'All parties signed',                                                        bgClass: 'bg-brand-500',   icon: '🎉' },
+    certificate_generated:{ title: () => 'Certificate generated',                                                     bgClass: 'bg-teal-500',    icon: '📜' },
+    envelope_voided:      { title: () => 'Envelope voided',                                                           bgClass: 'bg-red-500',     icon: '✖' },
+    envelope_declined:    { title: e => e.actor_name ? `Declined by ${e.actor_name}` : 'Signing Declined',            bgClass: 'bg-red-500',     icon: '✖' },
+    recipient_bounced:    { title: () => 'Email bounced',                                                             bgClass: 'bg-red-500',     icon: '⚠️' },
     // Legacy event types from the existing backend
-    signed: { title: e => { const who = e.actor_name ?? e.recipient_email; return who ? `Signed by ${who}` : 'Document Signed'; }, color: '#22c55e', icon: '✅' },
-    signing_link_opened: { title: e => e.actor_name ? `Opened by ${e.actor_name}` : 'Link Opened', color: '#8b5cf6', icon: '👁' },
-    edisclosure_accepted: { title: () => 'eDisclosure Accepted', color: '#22c55e', icon: '✅' },
-    identity_verified: { title: () => 'Identity Verified', color: '#22c55e', icon: '🔐' },
-    pre_sign_hash: { title: () => 'Document Hash Captured', color: '#6b7280', icon: '🔒' },
-    download: { title: () => 'Document Downloaded', color: '#3b82f6', icon: '⬇️' },
-    otp_sent: { title: () => 'OTP Sent', color: '#3b82f6', icon: '📱' },
-    otp_verified: { title: () => 'OTP Verified', color: '#22c55e', icon: '📱' },
-    id_upload: { title: () => 'ID Uploaded', color: '#3b82f6', icon: '🪪' },
-    id_approved: { title: () => 'ID Approved', color: '#22c55e', icon: '✅' },
-    id_rejected: { title: () => 'ID Rejected', color: '#ef4444', icon: '❌' },
+    signed:               { title: e => { const who = e.actor_name ?? e.recipient_email; return who ? `Signed by ${who}` : 'Document Signed'; }, bgClass: 'bg-brand-500',   icon: '✅' },
+    signing_link_opened:  { title: e => e.actor_name ? `Opened by ${e.actor_name}` : 'Link Opened',                   bgClass: 'bg-violet-500',  icon: '👁' },
+    edisclosure_accepted: { title: () => 'eDisclosure Accepted',                                                      bgClass: 'bg-brand-500',   icon: '✅' },
+    identity_verified:    { title: () => 'Identity Verified',                                                         bgClass: 'bg-brand-500',   icon: '🔐' },
+    pre_sign_hash:        { title: () => 'Document Hash Captured',                                                    bgClass: 'bg-gray-500',    icon: '🔒' },
+    download:             { title: () => 'Document Downloaded',                                                       bgClass: 'bg-blue-500',    icon: '⬇️' },
+    otp_sent:             { title: () => 'OTP Sent',                                                                  bgClass: 'bg-blue-500',    icon: '📱' },
+    otp_verified:         { title: () => 'OTP Verified',                                                              bgClass: 'bg-brand-500',   icon: '📱' },
+    id_upload:            { title: () => 'ID Uploaded',                                                               bgClass: 'bg-blue-500',    icon: '🪪' },
+    id_approved:          { title: () => 'ID Approved',                                                               bgClass: 'bg-brand-500',   icon: '✅' },
+    id_rejected:          { title: () => 'ID Rejected',                                                               bgClass: 'bg-red-500',     icon: '❌' },
+    envelope_reminder_sent: { title: () => 'Reminder Sent',                                                           bgClass: 'bg-amber-500',   icon: '🔔' },
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -132,7 +134,7 @@ function SkeletonRow({ isLast }: { isLast: boolean }) {
 function TimelineRow({ event, isLast }: { event: AuditEvent; isLast: boolean }) {
     const cfg: EventConfig = CONFIGS[event.event_type] ?? {
         title: () => titleCase(event.event_type),
-        color: '#9ca3af',
+        bgClass: 'bg-gray-400',
         icon: '📋',
     };
 
@@ -144,19 +146,13 @@ function TimelineRow({ event, isLast }: { event: AuditEvent; isLast: boolean }) 
         <div className="flex gap-3">
             {/* Left: colored circle + connector line */}
             <div className="flex flex-col items-center">
-                <div
-                    className="w-4 h-4 rounded-full shrink-0 flex items-center justify-center mt-0.5"
-                    style={{ backgroundColor: cfg.color }}
-                >
+                <div className={`w-4 h-4 rounded-full shrink-0 flex items-center justify-center mt-0.5 ${cfg.bgClass}`}>
                     <span style={{ fontSize: '7px', lineHeight: 1, userSelect: 'none', pointerEvents: 'none' }}>
                         {cfg.icon}
                     </span>
                 </div>
                 {!isLast && (
-                    <div
-                        className="w-px flex-1 mt-1"
-                        style={{ backgroundColor: '#e5e7eb', minHeight: '1.5rem' }}
-                    />
+                    <div className="w-px flex-1 bg-gray-200 mt-1" style={{ minHeight: '1.5rem' }} />
                 )}
             </div>
 
@@ -195,7 +191,7 @@ function TimelineRow({ event, isLast }: { event: AuditEvent; isLast: boolean }) 
 export function AuditTimeline({ events, loading }: AuditTimelineProps) {
     return (
         <div
-            className="bg-white rounded-xl border border-gray-100 shadow-sm p-6 overflow-y-auto"
+            className="bg-white rounded-2xl border border-gray-100 shadow-card p-5 overflow-y-auto"
             style={{ maxHeight: '70vh' }}
         >
             {/* Header */}

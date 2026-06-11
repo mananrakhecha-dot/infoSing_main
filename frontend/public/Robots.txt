@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Disallow: /dashboard
+Disallow: /envelopes
+Disallow: /sign-document
+Disallow: /profile
+Disallow: /verify-identity
+Disallow: /admin
+
+Sitemap: https://infosign.app/sitemap.xml

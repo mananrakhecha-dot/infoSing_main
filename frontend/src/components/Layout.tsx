@@ -86,6 +86,15 @@ const adminNav = [
       </svg>
     ),
   },
+  {
+    path: '/admin/users',
+    label: 'Manage Users',
+    icon: (
+      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+      </svg>
+    ),
+  },
 ];
 
 function NavItem({ path, label, icon, currentPath, matchPaths }: {
@@ -128,8 +137,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen bg-gray-50 flex flex-col">
 
       {/* ── Top bar ── */}
-      <header className="fixed top-0 left-0 right-0 z-40 h-14 bg-white border-b border-gray-100 flex items-center justify-between px-4 sm:px-6"
-        style={{ boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
+      <header className="fixed top-0 left-0 right-0 z-40 h-14 bg-white border-b border-gray-100 shadow-card flex items-center justify-between px-4 sm:px-6">
 
         {/* Logo */}
         <Link to="/home" className="flex items-center gap-2.5 group">
@@ -161,8 +169,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <div className="flex flex-1 pt-14">
 
         {/* ── Sidebar ── */}
-        <aside className="fixed top-14 left-0 bottom-0 w-52 bg-white border-r border-gray-100 flex flex-col z-30"
-          style={{ boxShadow: '1px 0 0 #f3f4f6' }}>
+        <aside className="fixed top-14 left-0 bottom-0 w-52 bg-white border-r border-gray-100 flex flex-col z-30">
 
           <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-0.5">
 

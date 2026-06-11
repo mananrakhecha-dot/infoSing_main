@@ -1,14 +1,27 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowLeft, Mail, FileText } from 'lucide-react';
-import toast from 'react-hot-toast';
 import { authApi } from '../api/auth';
 
 export function ForgotPassword() {
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+
+  // 60-second resend cooldown after submission
+  useEffect(() => {
+    if (!submitted) return;
+    setCooldown(60);
+    const id = setInterval(() => {
+      setCooldown(c => {
+        if (c <= 1) { clearInterval(id); return 0; }
+        return c - 1;
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [submitted]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,7 +54,7 @@ export function ForgotPassword() {
           <span className="text-lg font-bold text-gray-900">InfoSign</span>
         </div>
 
-        <div className="bg-white rounded-2xl shadow-xl shadow-gray-100/60 border border-gray-100 p-8">
+        <div className="bg-white rounded-2xl shadow-card border border-gray-100 p-8">
           {!submitted ? (
             <>
               {/* Header */}
@@ -77,13 +90,10 @@ export function ForgotPassword() {
                   disabled={loading}
                   whileHover={{ scale: 1.01 }}
                   whileTap={{ scale: 0.98 }}
-                  className="btn-primary w-full py-2.5"
+                  className="btn-primary w-full py-2.5 justify-center"
                 >
                   {loading ? (
-                    <span className="flex items-center justify-center gap-2">
-                      <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                      Sending...
-                    </span>
+                    <><span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"/>Sending…</>
                   ) : (
                     'Send Reset Link'
                   )}
@@ -108,19 +118,27 @@ export function ForgotPassword() {
                 </motion.div>
               </div>
               <h2 className="text-xl font-bold text-gray-900 mb-3">Check your inbox</h2>
-              <p className="text-gray-500 text-sm leading-relaxed mb-2">
-                If <span className="font-medium text-gray-700">{email}</span> is registered,
-                you'll receive a password reset link shortly.
+              <p className="text-gray-500 text-sm leading-relaxed mb-1">
+                If <span className="font-semibold text-gray-700">{email}</span> is registered,
+                you'll receive a reset link shortly.
               </p>
-              <p className="text-gray-400 text-xs mb-6">
+              <p className="text-gray-400 text-xs mb-6 leading-relaxed">
                 The link expires in 30 minutes. Check your spam folder if you don't see it.
               </p>
-              <button
-                onClick={() => { setSubmitted(false); setEmail(''); }}
-                className="text-sm text-brand-600 hover:text-brand-700 font-medium transition-colors"
-              >
-                Try a different email
-              </button>
+
+              {/* Resend cooldown */}
+              {cooldown > 0 ? (
+                <p className="text-sm text-gray-400">
+                  Resend available in <span className="font-semibold text-gray-500">{cooldown}s</span>
+                </p>
+              ) : (
+                <button
+                  onClick={() => { setSubmitted(false); setEmail(''); }}
+                  className="text-sm text-brand-600 hover:text-brand-700 font-medium transition-colors"
+                >
+                  Try a different email →
+                </button>
+              )}
             </motion.div>
           )}
 

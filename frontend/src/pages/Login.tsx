@@ -178,21 +178,35 @@ export function Login() {
               Sign in to access your digital signing dashboard and manage your documents securely.
             </motion.p>
 
-            {/* Stats */}
+            {/* Trust bullets */}
             <motion.div
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.75, duration: 0.5 }}
-              className="flex gap-5 mt-10"
+              className="flex flex-col gap-3 mt-10 w-full max-w-xs"
             >
               {[
-                { label: 'Documents signed', value: '2M+' },
-                { label: 'Businesses', value: '10K+' },
-              ].map(stat => (
-                <div key={stat.label} className="bg-white/80 backdrop-blur-sm rounded-xl px-5 py-3 border border-white shadow-md shadow-indigo-100/40">
-                  <p className="text-xl font-bold text-brand-700">{stat.value}</p>
-                  <p className="text-xs text-gray-500 mt-0.5">{stat.label}</p>
-                </div>
+                { icon: 'M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z', label: 'PKI-backed digital signatures', sub: 'Legally binding · PKCS#7 / ISO 32000' },
+                { icon: 'M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z', label: 'AES-256 encryption at rest', sub: 'All files encrypted on disk' },
+                { icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2', label: 'Immutable audit trail', sub: 'Every action timestamped' },
+              ].map((f, i) => (
+                <motion.div
+                  key={f.label}
+                  initial={{ opacity: 0, x: -8 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{ delay: 0.8 + i * 0.08, duration: 0.35 }}
+                  className="flex items-center gap-3 bg-white/75 backdrop-blur-sm border border-white/80 rounded-xl px-4 py-3 shadow-sm"
+                >
+                  <div className="w-7 h-7 bg-brand-600/10 rounded-lg flex items-center justify-center flex-shrink-0">
+                    <svg className="w-3.5 h-3.5 text-brand-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d={f.icon}/>
+                    </svg>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-gray-800 leading-tight">{f.label}</p>
+                    <p className="text-[10px] text-gray-500 mt-0.5">{f.sub}</p>
+                  </div>
+                </motion.div>
               ))}
             </motion.div>
           </div>
@@ -223,7 +237,8 @@ export function Login() {
                 animate={{ opacity: 1, y: 0 }}
                 className="mb-6 bg-green-50 border border-green-200 rounded-xl px-4 py-3 text-sm text-green-700 flex items-center gap-2"
               >
-                ✅ Email verified! You can now sign in.
+                <svg className="w-4 h-4 text-green-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                Email verified! You can now sign in.
               </motion.div>
             )}
 

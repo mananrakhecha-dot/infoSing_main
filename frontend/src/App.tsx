@@ -1,23 +1,28 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Spinner } from './components/ui/Spinner';
 import { Toaster } from 'react-hot-toast';
 import { AuthProvider, useAuth } from './hooks/useAuth';
-import { Register } from './pages/Register';
-import { Login } from './pages/Login';
-import { Dashboard } from './pages/Dashboard';
-import { NewEnvelope } from './pages/NewEnvelope';
-import { EnvelopeDetail } from './pages/EnvelopeDetail';
-import { SigningCeremony } from './pages/SigningCeremony';
-import { VerifyIdentity } from './pages/VerifyIdentity';
-import { AdminIDReview } from './pages/AdminIDReview';
-import { VerifyCertificate } from './pages/VerifyCertificate';
+
+// LandingPage loads eagerly — it's the entry point for non-authenticated users
 import { LandingPage } from './pages/LandingPage';
-import { ForgotPassword } from './pages/ForgotPassword';
-import { Profile } from './pages/Profile';
-import { ResetPassword } from './pages/ResetPassword';
-import HomePage from "./pages/HomePage";
-import SignDocument from "./pages/SignDocument";
+
+// All app pages lazy-loaded — they don't affect landing page performance
+const Register         = lazy(() => import('./pages/Register').then(m => ({ default: m.Register })));
+const Login            = lazy(() => import('./pages/Login').then(m => ({ default: m.Login })));
+const Dashboard        = lazy(() => import('./pages/Dashboard').then(m => ({ default: m.Dashboard })));
+const NewEnvelope      = lazy(() => import('./pages/NewEnvelope').then(m => ({ default: m.NewEnvelope })));
+const EnvelopeDetail   = lazy(() => import('./pages/EnvelopeDetail').then(m => ({ default: m.EnvelopeDetail })));
+const SigningCeremony  = lazy(() => import('./pages/SigningCeremony').then(m => ({ default: m.SigningCeremony })));
+const VerifyIdentity   = lazy(() => import('./pages/VerifyIdentity').then(m => ({ default: m.VerifyIdentity })));
+const AdminIDReview    = lazy(() => import('./pages/AdminIDReview').then(m => ({ default: m.AdminIDReview })));
+const VerifyCertificate= lazy(() => import('./pages/VerifyCertificate').then(m => ({ default: m.VerifyCertificate })));
+const ForgotPassword   = lazy(() => import('./pages/ForgotPassword').then(m => ({ default: m.ForgotPassword })));
+const Profile          = lazy(() => import('./pages/Profile').then(m => ({ default: m.Profile })));
+const ResetPassword    = lazy(() => import('./pages/ResetPassword').then(m => ({ default: m.ResetPassword })));
+const HomePage         = lazy(() => import('./pages/HomePage'));
+const SignDocument     = lazy(() => import('./pages/SignDocument'));
+const AdminUsers       = lazy(() => import('./pages/AdminUsers').then(m => ({ default: m.AdminUsers })));
 
 function ProtectedRoute({ children, adminOnly = false }: { children: React.ReactNode; adminOnly?: boolean }) {
   const { user, loading } = useAuth();
@@ -45,6 +50,11 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
 
 function AppRoutes() {
   return (
+    <Suspense fallback={
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <Spinner size={8} />
+      </div>
+    }>
     <Routes>
       {/* Public landing page */}
       <Route path="/" element={<PublicRoute><LandingPage /></PublicRoute>} />
@@ -66,11 +76,13 @@ function AppRoutes() {
       <Route path="/verify-identity" element={<ProtectedRoute><VerifyIdentity /></ProtectedRoute>} />
       <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
       <Route path="/admin/id-review" element={<ProtectedRoute adminOnly><AdminIDReview /></ProtectedRoute>} />
+      <Route path="/admin/users" element={<ProtectedRoute adminOnly><AdminUsers /></ProtectedRoute>} />
       <Route path="/home" element={<ProtectedRoute><HomePage /></ProtectedRoute>} />
       <Route path="/sign-document" element={<ProtectedRoute><SignDocument /></ProtectedRoute>} />
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
   );
 }
 
