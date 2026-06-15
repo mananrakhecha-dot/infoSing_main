@@ -106,20 +106,7 @@ export async function embedSignatureIntoPDF(
         font,
         boldFont,
         field.fieldType,
-        field.value,
-        absX,
-        absY,
-        absW,
-        absH,
-        appearance,
-      );
-      await renderFieldValue(
-        pdfDoc,
-        page,
-        font,
-        boldFont,
-        field.fieldType,
-        field.value,
+        field.fieldType === "initials" ? field.signatureData : field.value,
         absX,
         absY,
         absW,
@@ -241,7 +228,7 @@ export async function drawVisualSignatureOnly(
         font,
         boldFont,
         field.fieldType,
-        field.value,
+        field.fieldType === "initials" ? field.signatureData : field.value,
         absX,
         absY,
         absW,
@@ -284,14 +271,6 @@ async function renderFieldValue(
 ): Promise<void> {
   // Initials: use drawn image if provided, otherwise derive text from signer name
   if (fieldType === "initials") {
-    page.drawRectangle({
-      x,
-      y,
-      width: w,
-      height: h,
-      borderColor: rgb(0.1, 0.6, 0.1),
-      borderWidth: 1,
-    });
     if (value) {
       try {
         let pdfImage;
@@ -380,14 +359,7 @@ async function renderFieldValue(
       ];
       dateStr = `${String(d.getDate()).padStart(2, "0")} ${months[d.getMonth()]} ${d.getFullYear()}`;
     }
-    page.drawRectangle({
-      x,
-      y,
-      width: w,
-      height: h,
-      borderColor: rgb(0.6, 0.6, 0.6),
-      borderWidth: 0.5,
-    });
+
     page.drawText(dateStr, {
       x: x + 4,
       y: y + h / 2 - 5,
@@ -415,14 +387,6 @@ async function renderFieldValue(
       ? rgb(0.6, 0.05, 0.05)
       : rgb(0.15, 0.15, 0.15);
 
-  page.drawRectangle({
-    x,
-    y,
-    width: w,
-    height: h,
-    borderColor: borderCol,
-    borderWidth: 0.5,
-  });
   const displayValue = String(value).slice(0, 80);
   page.drawText(displayValue, {
     x: x + 4,
@@ -451,7 +415,7 @@ async function drawSignatureAppearance(
   const darkBlue = rgb(0.05, 0.05, 0.3);
 
   // a. White background with thin dark border
-  page.drawRectangle({
+  /* page.drawRectangle({
     x,
     y,
     width: w,
@@ -460,7 +424,7 @@ async function drawSignatureAppearance(
     borderWidth: 0.8,
     color: rgb(1, 1, 1),
   });
-
+*/
   // b. "Signed by:" label at top-left
   page.drawText("Signed by:", {
     x: x + 4,
@@ -469,7 +433,6 @@ async function drawSignatureAppearance(
     font,
     color: gray,
   });
-
   // c. Signature image or name fallback
   const imgH = Math.max(h - 28, 8);
   const imgY = y + 12;

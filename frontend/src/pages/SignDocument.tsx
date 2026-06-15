@@ -673,7 +673,7 @@ export default function SignDocument() {
                 <label className="label mb-1">
                   Recipients
                   <span className="text-gray-400 font-normal text-xs ml-1">(optional — press Enter to add)</span>
-                </label>
+                 </label>
                 <div className="min-h-[44px] flex flex-wrap gap-1.5 items-center px-3 py-2 border border-gray-200 rounded-xl focus-within:ring-2 focus-within:ring-brand-500/20 focus-within:border-brand-500 bg-white transition-all">
                   {emails.map(em => (
                     <span key={em} className="inline-flex items-center gap-1 pl-2.5 pr-1.5 py-1 bg-brand-50 text-brand-700 rounded-full text-xs font-medium border border-brand-100">

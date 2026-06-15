@@ -3,7 +3,11 @@ import crypto from "crypto";
 import { query } from "../../db/pool";
 import { readFile, computeSHA256 } from "../storage";
 import { decryptPrivateKey } from "../../ca/certIssuer";
-import { embedSignatureIntoPDF, drawVisualSignatureOnly, applyPkcs7Signature } from "./pdfSigner";
+import {
+  embedSignatureIntoPDF,
+  drawVisualSignatureOnly,
+  applyPkcs7Signature,
+} from "./pdfSigner";
 import { logEvent } from "../audit/auditService";
 import { cocQueue } from "../../jobs/queues";
 import { AppError } from "../../middleware/errorHandler";
@@ -99,7 +103,9 @@ export async function getSigningContext(
     identityGate: {
       required: recipient.auth_required,
       current: userRecord?.identity_level || "NONE",
-      canSign: isExternalSigner || canSign(userRecord?.identity_level, recipient.auth_required),
+      canSign:
+        isExternalSigner ||
+        canSign(userRecord?.identity_level, recipient.auth_required),
       isExternalSigner,
     },
   };
@@ -217,7 +223,10 @@ export async function completeSigningCeremony(
   if (isExternalSigner) {
     const platformKeys = getPlatformSigningKeys();
     if (!platformKeys) {
-      throw new AppError("Platform signing keys not available — please retry later", 503);
+      throw new AppError(
+        "Platform signing keys not available — please retry later",
+        503,
+      );
     }
     certPem = platformKeys.certPem;
     privateKeyPem = platformKeys.keyPem;
@@ -266,7 +275,7 @@ export async function completeSigningCeremony(
     signerEmail: isExternalSigner ? payload.email : user.email,
     caName: isExternalSigner
       ? "InfoSign Platform Signer"
-      : (intCA?.cert.subject.getField("CN")?.value || orgName),
+      : intCA?.cert.subject.getField("CN")?.value || orgName,
     timestamp: new Date(),
     reason: isExternalSigner
       ? "Signed via InfoSign platform (external signer)"
@@ -284,11 +293,26 @@ export async function completeSigningCeremony(
   if (isExternalSigner) {
     if (signingMode === "SINGLE") {
       // Draw visual stamp then apply platform PKCS#7 immediately
-      const visualBuffer = await drawVisualSignatureOnly(docBuffer, certPem, fieldsForEmbed, appearance);
-      signedPdfBuffer = await applyPkcs7Signature(visualBuffer, certPem, privateKeyPem, appearance);
+      const visualBuffer = await drawVisualSignatureOnly(
+        docBuffer,
+        certPem,
+        fieldsForEmbed,
+        appearance,
+      );
+      signedPdfBuffer = await applyPkcs7Signature(
+        visualBuffer,
+        certPem,
+        privateKeyPem,
+        appearance,
+      );
     } else {
       // MULTI — visual stamp only; cocQueue applies platform PKCS#7 when all sign
-      signedPdfBuffer = await drawVisualSignatureOnly(docBuffer, certPem, fieldsForEmbed, appearance);
+      signedPdfBuffer = await drawVisualSignatureOnly(
+        docBuffer,
+        certPem,
+        fieldsForEmbed,
+        appearance,
+      );
     }
   } else {
     if (signingMode === "SINGLE") {
@@ -344,7 +368,9 @@ export async function completeSigningCeremony(
     recipientEmail: payload.email,
     eventType: "identity_verified",
     ipAddress,
-    metadata: { identityLevel: isExternalSigner ? "EXTERNAL" : user.identity_level },
+    metadata: {
+      identityLevel: isExternalSigner ? "EXTERNAL" : user.identity_level,
+    },
   });
 
   const { emitEnvelopeEvent } = await import("../../index");
