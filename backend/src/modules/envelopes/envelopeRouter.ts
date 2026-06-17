@@ -17,6 +17,8 @@ import {
 import { query } from "../../db/pool";
 import { readFile } from "../storage";
 import { AppError } from "../../middleware/errorHandler";
+import { logEvent } from "../audit/auditService";
+import { exportAuditCsv, exportAuditPdf } from "../audit/auditExportService";
 import path from "path";
 
 const router = Router();
@@ -113,6 +115,9 @@ router.patch(
   },
 );
 
+const VALID_AUTH_LEVELS = new Set(["SES", "AES"]);
+const VALID_RECIPIENT_TYPES = new Set(["SIGNER", "CC"]);
+
 router.patch(
   "/:id/recipients",
   requireAuth,
@@ -122,6 +127,23 @@ router.patch(
       if (!Array.isArray(recipients)) {
         res.status(400).json({ error: "recipients array required" });
         return;
+      }
+      for (const r of recipients) {
+        if (r.recipient_type && !VALID_RECIPIENT_TYPES.has(r.recipient_type)) {
+          res.status(400).json({
+            error: `Invalid recipient_type: "${r.recipient_type}". Must be "SIGNER" or "CC"`,
+          });
+          return;
+        }
+        // CC recipients don't sign, so auth_required is not meaningful for them
+        if ((r.recipient_type ?? "SIGNER") === "SIGNER") {
+          if (!VALID_AUTH_LEVELS.has(r.auth_required)) {
+            res.status(400).json({
+              error: `Invalid auth_required value: "${r.auth_required}". Must be "SES" or "AES"`,
+            });
+            return;
+          }
+        }
       }
       await updateRecipients(req.params.id, req.user!.userId, recipients);
       res.json({ message: "Recipients updated" });
@@ -228,6 +250,12 @@ router.delete(
       }
       // Delete cascades to envelope_documents, envelope_recipients, audit_events via FK
       await query("DELETE FROM envelopes WHERE id=$1", [id]);
+      await logEvent({
+        envelopeId: id,
+        recipientEmail: req.user!.email,
+        eventType: "envelope_deleted",
+        metadata: { deletedBy: req.user!.userId },
+      }).catch(() => {});
       res.json({ message: "Envelope deleted" });
     } catch (err) {
       next(err);
@@ -243,7 +271,7 @@ router.get(
       // Ownership check — only sender or a recipient of this envelope may read the audit trail
       await getEnvelopeOrThrow(req.params.id, req.user!.userId);
       const { rows } = await query(
-        "SELECT * FROM audit_events WHERE envelope_id=$1 ORDER BY created_at DESC",
+        "SELECT * FROM audit_events WHERE envelope_id=$1 ORDER BY created_at ASC",
         [req.params.id],
       );
       res.json(rows);
@@ -311,6 +339,14 @@ router.get(
         `attachment; filename="${safeName}"`,
       );
       res.send(buf);
+      logEvent({
+        envelopeId: req.params.id,
+        recipientEmail: req.user!.email,
+        eventType: "document_downloaded",
+        ipAddress: req.ip,
+        userAgent: req.headers["user-agent"] as string | undefined,
+        metadata: { fileName: rows[0].file_name },
+      }).catch(() => {});
     } catch (err) {
       next(err);
     }
@@ -462,6 +498,36 @@ router.post(
         req.ip || "unknown",
       );
       res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+router.get(
+  "/:id/audit-export",
+  requireAuth,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const fmt = (req.query.format as string) ?? "pdf";
+      if (!["pdf", "csv"].includes(fmt))
+        throw new AppError("format must be pdf or csv", 400);
+      if (fmt === "csv") {
+        const csv = await exportAuditCsv(req.params.id, req.user!.userId);
+        res.setHeader("Content-Type", "text/csv");
+        res.setHeader(
+          "Content-Disposition",
+          `attachment; filename="audit-${req.params.id}.csv"`,
+        );
+        return res.send(csv);
+      }
+      const pdf = await exportAuditPdf(req.params.id, req.user!.userId);
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="audit-${req.params.id}.pdf"`,
+      );
+      res.send(pdf);
     } catch (err) {
       next(err);
     }

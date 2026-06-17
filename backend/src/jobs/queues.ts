@@ -1,5 +1,6 @@
 import { Queue, Worker } from "bullmq";
 import { sendSigningInvitation, sendCompletionEmail, sendReminderEmail } from "./emailService";
+import { logEvent } from "../modules/audit/auditService";
 import { generateCRL } from "../ca/crl";
 import { checkAndRenewCertificates } from "../ca/certIssuer";
 import { query } from "../db/pool";
@@ -244,6 +245,7 @@ export function initWorkers(): void {
             [certPath, envelopeId],
           );
 
+          await logEvent({ envelopeId, eventType: "certificate_generated" }).catch(() => {});
           console.log(`[CoC] Certificate saved to disk: ${certPath}`);
         } catch (certSaveErr) {
           console.error(

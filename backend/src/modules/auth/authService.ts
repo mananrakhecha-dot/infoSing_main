@@ -99,8 +99,8 @@ export async function loginUser(
   if (!user.email_verified)
     throw new AppError("Please verify your email first", 403);
 
-  // Issue cert if not present and email is verified
-  if (!user.cert_pem && user.identity_level !== "NONE") {
+  // Issue cert if not present and identity is above NONE
+  if (!user.active_cert_id && user.identity_level !== "NONE") {
     await issueLeafCertificate(user.id, user.email, user.full_name);
   }
 
@@ -134,9 +134,9 @@ export async function acceptEDisclosure(userId: string): Promise<void> {
     id: string;
     email: string;
     full_name: string;
-    cert_pem: string;
-  }>("SELECT id, email, full_name, cert_pem FROM users WHERE id=$1", [userId]);
-  if (rows[0] && !rows[0].cert_pem) {
+    active_cert_id: string | null;
+  }>("SELECT id, email, full_name, active_cert_id FROM users WHERE id=$1", [userId]);
+  if (rows[0] && !rows[0].active_cert_id) {
     await issueLeafCertificate(rows[0].id, rows[0].email, rows[0].full_name);
   }
 }

@@ -24,7 +24,7 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
-    "express-rate-limit": "^7.3.1",
+    "express-rate-limit": "^8.5.2",
     "helmet": "^7.1.0",
     "jsonwebtoken": "^9.0.2",
     "morgan": "^1.10.0",
@@ -34,6 +34,8 @@
     "pdf-lib": "^1.17.1",
     "pg": "^8.12.0",
     "qrcode": "^1.5.4",
+    "rate-limit-redis": "^5.0.0",
+    "redis": "^6.0.0",
     "socket.io": "^4.7.5",
     "twilio": "^5.2.3",
     "uuid": "^10.0.0"

@@ -119,7 +119,7 @@ function NavItem({ path, label, icon, currentPath, matchPaths }: {
   );
 }
 
-export function Layout({ children }: { children: React.ReactNode }) {
+export function Layout({ children, noSidebar = false }: { children: React.ReactNode; noSidebar?: boolean }) {
   const { user, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
@@ -169,7 +169,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <div className="flex flex-1 pt-14">
 
         {/* ── Sidebar ── */}
-        <aside className="fixed top-14 left-0 bottom-0 w-52 bg-white border-r border-gray-100 flex flex-col z-30">
+        {!noSidebar && <aside className="fixed top-14 left-0 bottom-0 w-52 bg-white border-r border-gray-100 flex flex-col z-30">
 
           <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-0.5">
 
@@ -239,10 +239,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
               Sign Out
             </button>
           </div>
-        </aside>
+        </aside>}
 
         {/* ── Main content ── */}
-        <main className="flex-1 ml-52 min-h-full">
+        <main className={`flex-1 min-h-full ${noSidebar ? '' : 'ml-52'}`}>
           <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
             {children}
           </div>

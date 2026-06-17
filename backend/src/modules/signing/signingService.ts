@@ -1,6 +1,6 @@
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
-import { query } from "../../db/pool";
+import { query, withTransaction } from "../../db/pool";
 import { readFile, computeSHA256 } from "../storage";
 import { decryptPrivateKey } from "../../ca/certIssuer";
 import {
@@ -57,7 +57,10 @@ export async function getSigningContext(
 
   // Check identity gate
   const { rows: users } = await query<any>(
-    "SELECT identity_level, edisclosure_accepted, cert_pem FROM users WHERE email=$1",
+    `SELECT u.identity_level, u.edisclosure_accepted, uc.cert_pem
+     FROM users u
+     LEFT JOIN user_certificates uc ON u.active_cert_id = uc.id
+     WHERE u.email=$1`,
     [payload.email],
   );
   const userRecord = users[0];
@@ -148,7 +151,10 @@ export async function completeSigningCeremony(
 
   // Step 1 — Verify identity
   const { rows: users } = await query<any>(
-    "SELECT * FROM users WHERE email=$1",
+    `SELECT u.*, uc.cert_pem, uc.encrypted_private_key
+     FROM users u
+     LEFT JOIN user_certificates uc ON u.active_cert_id = uc.id
+     WHERE u.email=$1`,
     [payload.email],
   );
   const user = users[0];
@@ -334,25 +340,44 @@ export async function completeSigningCeremony(
     }
   }
 
-  // Save updated PDF (overwrite encrypted)
-  const newHash = computeSHA256(signedPdfBuffer);
-  const newPath = docs[0].file_path;
+  // Step 6 — Atomically write PDF + update DB state under a row lock.
+  // SELECT FOR UPDATE blocks any concurrent signing attempt on the same
+  // recipient row until this transaction commits — preventing double-writes.
   const { encryptFile } = await import("../storage");
   const { promises: fsPromises } = await import("fs");
-  await fsPromises.writeFile(newPath, encryptFile(signedPdfBuffer));
 
-  // Update sha256_hash — tracks the current state of the file after each
-  // signer. original_sha256_hash is intentionally NOT updated here.
-  await query("UPDATE envelope_documents SET sha256_hash=$1 WHERE id=$2", [
-    newHash,
-    docs[0].id,
-  ]);
+  let newHash: string = "";
 
-  // Step 6 — Update state
-  await query(
-    `UPDATE envelope_recipients SET status='SIGNED', signed_at=now(), ip_address=$1, user_agent=$2, signing_ip=$3 WHERE id=$4`,
-    [ipAddress, userAgent, capturedIp, payload.recipientId],
-  );
+  await withTransaction(async (txq) => {
+    // Lock the recipient row — concurrent requests block here until we commit
+    const { rows: locked } = await txq<any>(
+      `SELECT status FROM envelope_recipients WHERE id=$1 FOR UPDATE`,
+      [payload.recipientId],
+    );
+
+    // Re-check status inside the lock — another request may have signed
+    // between our pre-check above and this point
+    if (locked[0]?.status === "SIGNED") {
+      throw new AppError("Already signed", 409);
+    }
+
+    // Write signed PDF to disk
+    newHash = computeSHA256(signedPdfBuffer);
+    const newPath = docs[0].file_path;
+    await fsPromises.writeFile(newPath, encryptFile(signedPdfBuffer));
+
+    // Update document hash
+    await txq("UPDATE envelope_documents SET sha256_hash=$1 WHERE id=$2", [
+      newHash,
+      docs[0].id,
+    ]);
+
+    // Mark recipient as signed
+    await txq(
+      `UPDATE envelope_recipients SET status='SIGNED', signed_at=now(), ip_address=$1, user_agent=$2, signing_ip=$3 WHERE id=$4`,
+      [ipAddress, userAgent, capturedIp, payload.recipientId],
+    );
+  });
 
   await logEvent({
     envelopeId: payload.envelopeId,
@@ -379,9 +404,14 @@ export async function completeSigningCeremony(
     status: "SIGNED",
   });
 
-  // Check if all signed
+  // Check if all SIGNER recipients have signed. CC recipients never sign
+  // and must not block envelope completion.
   const { rows: remaining } = await query<any>(
-    `SELECT count(*) as cnt FROM envelope_recipients WHERE envelope_id=$1 AND status != 'SIGNED' AND status != 'DECLINED'`,
+    `SELECT count(*) as cnt FROM envelope_recipients
+     WHERE envelope_id=$1
+       AND (recipient_type IS NULL OR recipient_type = 'SIGNER')
+       AND status != 'SIGNED'
+       AND status != 'DECLINED'`,
     [payload.envelopeId],
   );
 

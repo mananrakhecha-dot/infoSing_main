@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback, useEffect } from 'react';
+﻿import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import Draggable from 'react-draggable';
 import { Document, Page, pdfjs } from 'react-pdf';
@@ -92,7 +92,7 @@ export function NewEnvelope() {
   // AES gate — must be placed before any hooks that depend on step
   if (user && user.identity_level !== 'AES') {
     return (
-      <Layout>
+      <Layout noSidebar>
         <div className="max-w-md mx-auto mt-16">
           <div className="card text-center space-y-4">
             <div className="w-14 h-14 rounded-2xl bg-amber-50 flex items-center justify-center mx-auto">
@@ -622,7 +622,7 @@ export function NewEnvelope() {
   }
 
   return (
-    <Layout>
+    <Layout noSidebar>
       <div className="max-w-3xl mx-auto fade-in-up">
 
         {/* ── Header + Step indicator ── */}

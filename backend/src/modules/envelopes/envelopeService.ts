@@ -62,11 +62,12 @@ export async function addRecipient(
   fullName: string,
   orderIndex: number,
   authRequired: "SES" | "AES",
+  recipientType: "SIGNER" | "CC" = "SIGNER",
 ): Promise<string> {
   const { rows } = await query<{ id: string }>(
-    `INSERT INTO envelope_recipients (envelope_id, user_email, full_name, order_index, auth_required)
-     VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-    [envelopeId, userEmail.toLowerCase(), fullName, orderIndex, authRequired],
+    `INSERT INTO envelope_recipients (envelope_id, user_email, full_name, order_index, auth_required, recipient_type)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+    [envelopeId, userEmail.toLowerCase(), fullName, orderIndex, authRequired, recipientType],
   );
   return rows[0].id;
 }
@@ -79,6 +80,7 @@ export async function updateRecipients(
     full_name: string;
     order_index: number;
     auth_required: "SES" | "AES";
+    recipient_type?: "SIGNER" | "CC";
   }>,
 ): Promise<void> {
   const env = await getEnvelopeOrThrow(envelopeId, senderId);
@@ -95,8 +97,14 @@ export async function updateRecipients(
       r.full_name,
       r.order_index,
       r.auth_required,
+      r.recipient_type ?? "SIGNER",
     );
   }
+  await logEvent({
+    envelopeId,
+    eventType: "recipient_added",
+    metadata: { emails: recipients.map((r) => r.email), count: recipients.length },
+  });
 }
 
 export async function saveFields(
@@ -114,10 +122,16 @@ export async function saveFields(
     preview_data?: string | null;
   }>,
 ): Promise<void> {
-  const env = await getEnvelopeOrThrow(envelopeId, senderId);
-  if (env.status !== "DRAFT")
+  const { rows: envRows } = await query<any>(
+    "SELECT status FROM envelopes WHERE id=$1 AND sender_id=$2",
+    [envelopeId, senderId],
+  );
+  if (!envRows[0])
+    throw new AppError("Envelope not found or access denied", 404);
+  if (envRows[0].status !== "DRAFT")
     throw new AppError("Can only edit DRAFT envelopes", 400);
 
+  // Remove old fields for this envelope's documents
   // Remove old fields for this envelope's documents
   const { rows: docs } = await query<{ id: string }>(
     "SELECT id FROM envelope_documents WHERE envelope_id=$1",
@@ -146,6 +160,11 @@ export async function saveFields(
       ],
     );
   }
+  await logEvent({
+    envelopeId,
+    eventType: "fields_saved",
+    metadata: { fieldCount: fields.length },
+  });
 }
 
 export async function sendEnvelope(
@@ -168,19 +187,25 @@ export async function sendEnvelope(
   if (env.status !== "DRAFT")
     throw new AppError("Envelope is not in DRAFT status", 400);
 
-  // Validate all recipients have fields
-  const { rows: recipients } = await query<any>(
-    "SELECT * FROM envelope_recipients WHERE envelope_id=$1",
+  // Fetch all recipients — split into signers and CC-only.
+  // CC recipients receive the completion email but never sign, so they
+  // must not receive signing tokens, invitation emails, or reminders.
+  const { rows: allRecipients } = await query<any>(
+    "SELECT * FROM envelope_recipients WHERE envelope_id=$1 ORDER BY order_index",
     [envelopeId],
   );
-  if (recipients.length === 0) throw new AppError("No recipients added", 400);
+  if (allRecipients.length === 0) throw new AppError("No recipients added", 400);
+
+  const signers = allRecipients.filter((r: any) => (r.recipient_type ?? "SIGNER") === "SIGNER");
+  if (signers.length === 0)
+    throw new AppError("At least one recipient must be set to sign", 400);
 
   const { rows: sender } = await query<{ full_name: string; email: string }>(
     "SELECT full_name, email FROM users WHERE id=$1",
     [senderId],
   );
 
-  for (const recipient of recipients) {
+  for (const recipient of signers) {
     const { rows: fields } = await query(
       `SELECT sf.id FROM signature_fields sf
        JOIN envelope_documents ed ON sf.envelope_document_id=ed.id
@@ -250,11 +275,11 @@ export async function sendEnvelope(
     );
   }
 
-  // Determine signing mode based on recipient count — set once, never changed.
-  // SINGLE (1 recipient):  recipient's own PKCS#7 applied at signing ceremony.
-  // MULTI  (2+ recipients): visual stamps only at each ceremony; Platform CA
-  //                         applies one final PKCS#7 after all have signed.
-  const signingMode = recipients.length === 1 ? "SINGLE" : "MULTI";
+  // Determine signing mode based on SIGNER count only (CC recipients excluded).
+  // SINGLE (1 signer):  signer's own PKCS#7 applied at signing ceremony.
+  // MULTI  (2+ signers): visual stamps only at each ceremony; Platform CA
+  //                      applies one final PKCS#7 after all have signed.
+  const signingMode = signers.length === 1 ? "SINGLE" : "MULTI";
   await query(
     `UPDATE envelopes SET status='SENT', signing_mode=$1, updated_at=now() WHERE id=$2`,
     [signingMode, envelopeId],
@@ -290,15 +315,21 @@ export async function voidEnvelope(
     metadata: { reason },
   });
 }
-
 export async function getEnvelopeOrThrow(
   envelopeId: string,
   userId: string,
 ): Promise<any> {
   const { rows } = await query<any>(
     `SELECT e.* FROM envelopes e
-     LEFT JOIN envelope_recipients er ON e.id=er.envelope_id AND er.user_email=(SELECT email FROM users WHERE id=$2)
-     WHERE e.id=$1 AND (e.sender_id=$2 OR er.envelope_id IS NOT NULL)`,
+     WHERE e.id=$1
+     AND (
+       e.sender_id=$2
+       OR EXISTS (
+         SELECT 1 FROM envelope_recipients er
+         JOIN users u ON er.user_email=u.email
+         WHERE er.envelope_id=e.id AND u.id=$2
+       )
+     )`,
     [envelopeId, userId],
   );
   if (!rows[0]) throw new AppError("Envelope not found or access denied", 404);
@@ -335,7 +366,7 @@ export async function getEnvelopeDetail(
     // would let any authenticated user (including other recipients) steal
     // another signer's signing link and sign on their behalf.
     `SELECT id, envelope_id, user_email, full_name, order_index, status,
-       auth_required, signed_at, viewed_at, signing_ip, decline_reason,
+       auth_required, recipient_type, signed_at, viewed_at, signing_ip, decline_reason,
        last_reminded_at, reminder_count
      FROM envelope_recipients WHERE envelope_id=$1 ORDER BY order_index`,
     [envelopeId],
@@ -471,7 +502,11 @@ export async function selfSignDocument(
 ): Promise<{ envelopeId: string }> {
   // 1. Load the user — narrow SELECT to avoid exposing password_hash in memory
   const { rows: userRows } = await query<any>(
-    "SELECT id, email, full_name, identity_level, cert_pem, encrypted_private_key FROM users WHERE id=$1",
+    `SELECT u.id, u.email, u.full_name, u.identity_level,
+            uc.cert_pem, uc.encrypted_private_key
+     FROM users u
+     LEFT JOIN user_certificates uc ON u.active_cert_id = uc.id
+     WHERE u.id=$1`,
     [senderId],
   );
   const user = userRows[0];
@@ -479,12 +514,11 @@ export async function selfSignDocument(
   // 2. Guard: require AES identity level + a valid certificate.
   // Checking identity_level explicitly prevents edge cases where cert_pem could
   // be set for a non-AES user (e.g. direct DB manipulation by an admin).
-  if (
-    !user ||
-    !user.cert_pem ||
-    user.identity_level !== "AES"
-  ) {
-    throw new AppError("Advanced identity verification (AES) required to sign documents", 403);
+  if (!user || !user.cert_pem || user.identity_level !== "AES") {
+    throw new AppError(
+      "Advanced identity verification (AES) required to sign documents",
+      403,
+    );
   }
 
   // 3. Decrypt private key
@@ -553,8 +587,8 @@ export async function selfSignDocument(
   ({ envelopeId } = await withTransaction(async (txq) => {
     // a. Insert envelope (already completed)
     const envResult = await txq<{ id: string }>(
-      `INSERT INTO envelopes (sender_id, subject, status, signing_mode, completed_at, created_at, updated_at)
-       VALUES ($1, $2, 'COMPLETED', 'SINGLE', now(), now(), now()) RETURNING id`,
+      `INSERT INTO envelopes (sender_id, subject, status, signing_mode, envelope_type, completed_at, created_at, updated_at)
+       VALUES ($1, $2, 'COMPLETED', 'SINGLE', 'SELF_SIGN', now(), now(), now()) RETURNING id`,
       [senderId, subject],
     );
     const envelopeId = envResult.rows[0].id;

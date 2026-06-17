@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback, useEffect } from 'react';
+﻿import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import Draggable from 'react-draggable';
 import { Document, Page, pdfjs } from 'react-pdf';
@@ -237,7 +237,7 @@ export default function SignDocument() {
   // ── AES gate — shown inside Layout for non-AES users ─────────────────────
   if (user && user.identity_level !== 'AES') {
     return (
-      <Layout>
+      <Layout noSidebar>
         <div className="max-w-md mx-auto mt-16">
           <div className="card text-center space-y-4">
             <div className="w-14 h-14 rounded-2xl bg-amber-50 flex items-center justify-center mx-auto">
@@ -595,9 +595,13 @@ export default function SignDocument() {
 
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
-    <Layout>
+    <Layout noSidebar>
       <div className="max-w-5xl">
-        <h1 className="text-2xl font-bold text-gray-900 mb-6">Sign Document</h1>
+        <div className="flex items-center gap-1.5 text-sm mb-6">
+          <span className="text-gray-400">Sign Document</span>
+          <svg className="w-3.5 h-3.5 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7"/></svg>
+          <span className="text-gray-800 font-semibold">{step === 1 ? 'Upload' : 'Review & Send'}</span>
+        </div>
         <StepIndicator step={step} />
 
         {/* ── Step 1: Upload ── */}

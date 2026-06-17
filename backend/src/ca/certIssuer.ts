@@ -70,22 +70,37 @@ export async function issueLeafCertificate(userId: string, email: string, fullNa
   const encryptedKey = encryptPrivateKey(keyPem);
   const expiresAt = cert.validity.notAfter;
 
+  // Insert the new cert as an immutable row in the audit table
+  const { rows: inserted } = await query<{ id: string }>(
+    `INSERT INTO user_certificates (user_id, cert_pem, encrypted_private_key, cert_serial, expires_at)
+     VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+    [userId, certPem, encryptedKey, serialHex, expiresAt],
+  );
+  const newCertId = inserted[0].id;
+
+  // If the user already has an active cert (renewal case), mark it SUPERSEDED
   await query(
-    `UPDATE users SET cert_pem=$1, encrypted_private_key=$2, cert_serial=$3, cert_expires_at=$4, updated_at=now()
-     WHERE id=$5`,
-    [certPem, encryptedKey, serialHex, expiresAt, userId]
+    `UPDATE user_certificates SET status='SUPERSEDED', superseded_by_id=$1
+     WHERE user_id=$2 AND status='ACTIVE' AND id != $1`,
+    [newCertId, userId],
+  );
+
+  // Point users.active_cert_id at the new cert
+  await query(
+    `UPDATE users SET active_cert_id=$1, updated_at=now() WHERE id=$2`,
+    [newCertId, userId],
   );
 }
 
 export async function revokeUserCertificate(userId: string, reason: string): Promise<void> {
-  const { rows } = await query<{ cert_serial: string }>('SELECT cert_serial FROM users WHERE id=$1', [userId]);
-  if (!rows[0]?.cert_serial) return;
-  await query(
-    `INSERT INTO revoked_certificates (serial_number, user_id, revocation_reason)
-     VALUES ($1, $2, $3) ON CONFLICT (serial_number) DO NOTHING`,
-    [rows[0].cert_serial, userId, reason]
+  const { rowCount } = await query(
+    `UPDATE user_certificates
+     SET status='REVOKED', revoked_at=now(), revocation_reason=$1
+     WHERE user_id=$2 AND status='ACTIVE'`,
+    [reason, userId],
   );
-  await query('UPDATE users SET cert_pem=NULL, encrypted_private_key=NULL, cert_serial=NULL WHERE id=$1', [userId]);
+  if (!rowCount) return;
+  await query('UPDATE users SET active_cert_id=NULL WHERE id=$1', [userId]);
 }
 
 export async function checkAndRenewCertificates(): Promise<void> {
@@ -93,8 +108,10 @@ export async function checkAndRenewCertificates(): Promise<void> {
   thirtyDaysFromNow.setDate(thirtyDaysFromNow.getDate() + 30);
 
   const { rows } = await query<{ id: string; email: string; full_name: string }>(
-    `SELECT id, email, full_name FROM users
-     WHERE cert_expires_at < $1 AND identity_level IN ('SES','AES')`,
+    `SELECT u.id, u.email, u.full_name
+     FROM users u
+     JOIN user_certificates uc ON u.active_cert_id = uc.id
+     WHERE uc.expires_at < $1 AND u.identity_level IN ('SES','AES')`,
     [thirtyDaysFromNow]
   );
 

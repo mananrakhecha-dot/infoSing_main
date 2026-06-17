@@ -9,6 +9,7 @@ import morgan from "morgan";
 import { Server as SocketIOServer } from "socket.io";
 import path from "path";
 import fs from "fs";
+import { validateEnv } from "./config/validateEnv";
 
 import { loadCA } from "./ca/loader";
 import { initWorkers, scheduleRecurringJobs } from "./jobs/queues";
@@ -170,6 +171,7 @@ const PORT = parseInt(process.env.PORT || "3000");
 
 async function start(): Promise<void> {
   try {
+    validateEnv();
     console.log("[App] Starting server...");
 
     // Load CA

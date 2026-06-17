@@ -12,7 +12,8 @@ function dateToGeneralizedTime(d: Date): string {
 export async function generateCRL(): Promise<Buffer> {
   const intermediateCA = getIntermediateCA();
   const { rows } = await query<{ serial_number: string; revoked_at: string }>(
-    'SELECT serial_number, revoked_at FROM revoked_certificates ORDER BY revoked_at DESC'
+    `SELECT cert_serial AS serial_number, revoked_at
+     FROM user_certificates WHERE status='REVOKED' ORDER BY revoked_at DESC`,
   );
 
   const now = new Date();

@@ -18,6 +18,7 @@ export interface Envelope {
   completed_at?: string;
   recipient_count?: number;
   signed_count?: number;
+  envelope_type: "STANDARD" | "SELF_SIGN";
 }
 
 export interface EnvelopeDetail extends Envelope {
@@ -44,6 +45,7 @@ export interface Recipient {
   order_index: number;
   status: string;
   auth_required: "SES" | "AES";
+  recipient_type: "SIGNER" | "CC";
   signed_at?: string;
   viewed_at?: string;
   last_reminded_at?: string;
@@ -106,6 +108,9 @@ export const envelopeApi = {
     api.post<{ envelopeId: string }>("/envelopes/self-sign", formData, {
       headers: { "Content-Type": "multipart/form-data" },
     }),
+
+  auditExport: (id: string, format: 'pdf' | 'csv') =>
+    api.get(`/envelopes/${id}/audit-export?format=${format}`, { responseType: 'blob' }),
 };
 
 export const signingApi = {

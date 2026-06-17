@@ -1,5 +1,6 @@
-import { Request, Response, NextFunction } from 'express';
-import jwt from 'jsonwebtoken';
+import { Request, Response, NextFunction } from "express";
+import jwt from "jsonwebtoken";
+import { query } from "../db/pool";
 
 export interface AuthPayload {
   userId: string;
@@ -16,10 +17,14 @@ declare global {
   }
 }
 
-export function requireAuth(req: Request, res: Response, next: NextFunction): void {
+export function requireAuth(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): void {
   const header = req.headers.authorization;
-  if (!header?.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Unauthorized' });
+  if (!header?.startsWith("Bearer ")) {
+    res.status(401).json({ error: "Unauthorized" });
     return;
   }
   const token = header.slice(7);
@@ -28,14 +33,30 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     req.user = payload;
     next();
   } catch {
-    res.status(401).json({ error: 'Invalid or expired token' });
+    res.status(401).json({ error: "Invalid or expired token" });
   }
 }
 
-export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
-  if (!req.user || req.user.role !== 'admin') {
-    res.status(403).json({ error: 'Forbidden: admin only' });
+export async function requireAdmin(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  if (!req.user) {
+    res.status(403).json({ error: "Forbidden: admin only" });
     return;
   }
-  next();
+  try {
+    const { rows } = await query<{ role: string }>(
+      "SELECT role FROM users WHERE id=$1",
+      [req.user.userId],
+    );
+    if (rows[0]?.role !== "admin") {
+      res.status(403).json({ error: "Forbidden: admin only" });
+      return;
+    }
+    next();
+  } catch (err) {
+    next(err);
+  }
 }

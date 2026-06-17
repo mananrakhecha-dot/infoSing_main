@@ -7,6 +7,7 @@ import { query } from '../../db/pool';
 import { saveFile, readFile } from '../storage';
 import { logEvent } from '../audit/auditService';
 import { AppError } from '../../middleware/errorHandler';
+import { exportBulkAuditCsv, exportBulkAuditPdf } from '../audit/auditExportService';
 
 const router = Router();
 const upload = multer({
@@ -137,6 +138,25 @@ router.delete('/users/:userId', requireAuth, requireAdmin, async (req: Request, 
     });
 
     res.json({ message: 'User deleted successfully' });
+  } catch (err) { next(err); }
+});
+
+router.get('/audit-export', requireAuth, requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const fmt = (req.query.format as string) ?? 'pdf';
+    if (!['pdf', 'csv'].includes(fmt)) throw new AppError('format must be pdf or csv', 400);
+    const from = req.query.from ? new Date(req.query.from as string) : new Date(Date.now() - 30 * 86400_000);
+    const to   = req.query.to   ? new Date(req.query.to   as string) : new Date();
+    if (fmt === 'csv') {
+      const csv = await exportBulkAuditCsv(from, to);
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', 'attachment; filename="audit-bulk-export.csv"');
+      return res.send(csv);
+    }
+    const pdf = await exportBulkAuditPdf(from, to);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename="audit-bulk-export.pdf"');
+    res.send(pdf);
   } catch (err) { next(err); }
 });
 
