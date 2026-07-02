@@ -9,6 +9,15 @@
   --brand-500:  #22c55e;
   --brand-600:  #16a34a;
   --brand-700:  #15803d;
+  /* Aurora background primitives */
+  --white:       #ffffff;
+  --black:       #000000;
+  --transparent: transparent;
+  --aurora-green:   #22c55e;
+  --aurora-teal:    #14b8a6;
+  --aurora-emerald: #10b981;
+  --aurora-blue:    #3b82f6;
+  --aurora-cyan:    #06b6d4;
   --radius-card: 16px;
   --shadow-card: 0 1px 3px 0 rgb(0 0 0 / 0.06), 0 1px 2px -1px rgb(0 0 0 / 0.04);
   --shadow-card-hover: 0 4px 12px 0 rgb(0 0 0 / 0.08);

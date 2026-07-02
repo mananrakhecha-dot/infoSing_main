@@ -2,7 +2,10 @@ import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import { Document, Page, pdfjs } from 'react-pdf';
 import { signingApi } from '../api/envelopes';
-import { SignatureCaptureModal } from '../components/SignatureCaptureModal';
+import { authApi } from '../api/auth';
+import { useAuth } from '../hooks/useAuth';
+import { SignatureCaptureModal, AdoptResult } from '../components/SignatureCaptureModal';
+import { RequestChangesModal } from '../components/RequestChangesModal';
 import toast from 'react-hot-toast';
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
@@ -10,7 +13,7 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
   import.meta.url,
 ).toString();
 
-type SigningStep = 'loading' | 'edisclosure' | 'view' | 'done' | 'error' | 'already-signed';
+type SigningStep = 'loading' | 'edisclosure' | 'declining' | 'view' | 'done' | 'declined' | 'error' | 'already-signed';
 
 // ── eDisclosure Screen ───────────────────────────────────────────────────────
 function EDisclosureScreen({ onAccept, onDecline }: { onAccept: () => void; onDecline: () => void }) {
@@ -81,14 +84,30 @@ export function SigningCeremony() {
   const [context, setContext] = useState<any>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [signatureData, setSignatureData] = useState<Record<string, string>>({});
-  const [captureFieldId, setCaptureFieldId] = useState<string | null>(null);
+  const [showAdoptModal, setShowAdoptModal] = useState(false);
   const [declineMode, setDeclineMode] = useState(false);
   const [declineReason, setDeclineReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [activePage, setActivePage] = useState(1);
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+  const [pdfLoadError, setPdfLoadError] = useState(false);
   const pageRef = useRef<HTMLDivElement>(null);
   const [pdfPageWidth, setPdfPageWidth] = useState(680);
+  const [savedSignature, setSavedSignature] = useState<string | undefined>();
+  const [savedInitials, setSavedInitials] = useState<string | undefined>();
+  const [showRequestChanges, setShowRequestChanges] = useState(false);
+  const [changeRequestSubmitted, setChangeRequestSubmitted] = useState(false);
+
+  const { user } = useAuth();
+
+  // Load saved signatures for logged-in users
+  useEffect(() => {
+    if (!user) return;
+    authApi.getSavedSignatures().then(res => {
+      if (res.data.saved_signature_png) setSavedSignature(res.data.saved_signature_png);
+      if (res.data.saved_initials_png) setSavedInitials(res.data.saved_initials_png);
+    }).catch(() => {});
+  }, [user]);
 
   useEffect(() => {
     if (!token) return;
@@ -96,15 +115,22 @@ export function SigningCeremony() {
       .then(res => {
         setContext(res.data);
         const dateFields: any[] = (res.data.fields || []).filter((f: any) => f.field_type === 'date');
-        if (dateFields.length > 0) {
+        const autoFillFields: any[] = (res.data.fields || []).filter(
+          (f: any) => (f.field_type === 'name' || f.field_type === 'email') && f.preview_data
+        );
+        if (dateFields.length > 0 || autoFillFields.length > 0) {
           const d = new Date();
           const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
           const today = `${String(d.getDate()).padStart(2, '0')} ${months[d.getMonth()]} ${d.getFullYear()}`;
           setSignatureData(prev => {
             const updates: Record<string, string> = {};
             dateFields.forEach((f: any) => { if (!prev[f.id]) updates[f.id] = today; });
+            autoFillFields.forEach((f: any) => { if (!prev[f.id]) updates[f.id] = f.preview_data; });
             return { ...prev, ...updates };
           });
+        }
+        if (res.data.pendingChangeRequest) {
+          setChangeRequestSubmitted(true);
         }
         if (res.data.recipient?.status === 'SIGNED') {
           setStep('already-signed');
@@ -128,7 +154,7 @@ export function SigningCeremony() {
         fetch(docUrl, { credentials: 'include' })
           .then(r => r.blob())
           .then(blob => setPdfBlobUrl(URL.createObjectURL(blob)))
-          .catch(() => {});
+          .catch(() => setPdfLoadError(true));
       })
       .catch(err => {
         setStep('error');
@@ -144,14 +170,27 @@ export function SigningCeremony() {
       });
   }, [token]);
 
-  const needsCapture = (field: any) => field.field_type === 'signature' || field.field_type === 'initials';
+  const needsCapture = (field: any) => field.field_type === 'signature' || field.field_type === 'initials' || field.field_type === 'drawing';
 
-  const handleCaptureConfirm = useCallback((base64: string) => {
-    if (!captureFieldId) return;
-    setSignatureData(prev => ({ ...prev, [captureFieldId]: base64 }));
-    toast.success('Signature captured');
-    setCaptureFieldId(null);
-  }, [captureFieldId]);
+  const handleAdopt = useCallback(({ signatureBase64, initialsBase64 }: AdoptResult) => {
+    // Fill ALL signature/drawing fields and ALL initials fields at once
+    const fields: any[] = context?.fields ?? [];
+    setSignatureData(prev => {
+      const next = { ...prev };
+      for (const f of fields) {
+        if (f.field_type === 'signature' || f.field_type === 'drawing') next[f.id] = signatureBase64;
+        else if (f.field_type === 'initials') next[f.id] = initialsBase64;
+      }
+      return next;
+    });
+    // Persist both for logged-in users
+    if (user) {
+      authApi.saveSignature('signature', signatureBase64).then(() => setSavedSignature(signatureBase64)).catch(() => {});
+      authApi.saveSignature('initials', initialsBase64).then(() => setSavedInitials(initialsBase64)).catch(() => {});
+    }
+    toast.success('Signature adopted');
+    setShowAdoptModal(false);
+  }, [context, user]);
 
   const handleComplete = async () => {
     if (!token) return;
@@ -176,12 +215,16 @@ export function SigningCeremony() {
   };
 
   const handleDecline = async () => {
-    if (!token || !declineReason) return;
+    if (!token || !declineReason.trim()) return;
+    setSubmitting(true);
     try {
       await signingApi.decline(token, declineReason);
-      setStep('done');
-      toast('You have declined to sign this document.');
-    } catch (err: any) { toast.error(err.response?.data?.error || 'Failed to decline'); }
+      setStep('declined');
+    } catch (err: any) {
+      toast.error(err.response?.data?.error || 'Failed to decline');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   // ── PDF page width measurement — must be BEFORE any conditional returns ─
@@ -258,26 +301,157 @@ export function SigningCeremony() {
 
   // ── Done ─────────────────────────────────────────────────────────────────
   if (step === 'done') {
+    const isExternal = context?.identityGate?.isExternalSigner;
+    const recipientEmail = context?.recipient?.user_email || '';
+
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4">
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-card p-10 max-w-md w-full text-center">
-          <div className="w-20 h-20 bg-brand-50 rounded-full flex items-center justify-center mx-auto mb-6 relative">
-            <div className="absolute inset-0 rounded-full bg-brand-100 animate-ping opacity-30" />
-            <svg className="w-10 h-10 text-brand-600 relative z-10" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <div className="min-h-screen flex flex-col items-center bg-[#eef7ee] pt-14 px-4">
+
+        {/* Success header */}
+        <div className="text-center mb-8">
+          <div className="w-16 h-16 bg-brand-500 rounded-full flex items-center justify-center mx-auto mb-4 shadow-md relative">
+            <div className="absolute inset-0 rounded-full bg-brand-400 animate-ping opacity-25" />
+            <svg className="w-8 h-8 text-white relative z-10" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7"/>
             </svg>
           </div>
-          <h2 className="text-2xl font-bold text-gray-900 mb-2 tracking-tight">Signing Complete!</h2>
-          <p className="text-sm text-gray-500 mb-1 leading-relaxed">Your digital signature has been applied to the document using PKI cryptography.</p>
-          <p className="text-xs text-gray-400 mb-8">Verified by InfoSign Internal CA</p>
-          <div className="bg-brand-50 border border-brand-100 rounded-xl p-4 mb-6 text-left">
-            <div className="flex items-center gap-2 mb-2">
-              <svg className="w-4 h-4 text-brand-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
-              <span className="text-xs font-semibold text-brand-700">Cryptographic Signature Applied</span>
+          <h2 className="text-xl font-bold text-gray-900 mb-1">Great! You have signed this document</h2>
+          <p className="text-sm text-gray-500">You will receive an email containing the signed document soon.</p>
+        </div>
+
+        {isExternal ? (
+          /* ── Non-registered recipient: show InfoSign sign-up prompt ── */
+          <div className="bg-white rounded-2xl border border-gray-200 shadow-xl p-8 max-w-md w-full text-center">
+
+            {/* InfoSign logo */}
+            <div className="flex items-center justify-center gap-2.5 mb-1">
+              <div className="w-9 h-9 bg-brand-600 rounded-xl flex items-center justify-center shadow-sm">
+                <svg className="w-5 h-5 text-white" viewBox="0 0 20 20" fill="currentColor">
+                  <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd"/>
+                </svg>
+              </div>
+              <span className="text-2xl font-extrabold text-gray-900 tracking-tight">InfoSign</span>
             </div>
-            <p className="text-xs text-brand-600">Algorithm: SHA-256 + RSA-2048 · Standard: PKCS#7 / ISO 32000</p>
+            <p className="text-xs text-gray-400 mb-5">Secure Digital Signing Platform</p>
+
+            <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-5">
+              LEGALLY BINDING · CRYPTOGRAPHICALLY SECURED
+            </p>
+
+            <h3 className="text-[17px] font-bold text-gray-900 leading-snug mb-2">
+              Get continued access to this document by signing up for a{' '}
+              <span className="text-brand-600">free InfoSign account.</span>
+            </h3>
+            <p className="text-xs text-gray-400 mb-6">
+              View, download, and manage all your signed documents from one place.
+            </p>
+
+            {/* Email + CTA row */}
+            <div className="flex items-center gap-2 mb-3">
+              <div className="flex-1 flex items-center gap-2 border border-gray-200 rounded-xl px-3 py-2.5 bg-gray-50 min-w-0">
+                <svg className="w-4 h-4 text-gray-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>
+                </svg>
+                <span className="text-sm text-gray-500 truncate">{recipientEmail}</span>
+              </div>
+              <a
+                href={`/register${recipientEmail ? `?email=${encodeURIComponent(recipientEmail)}` : ''}`}
+                className="flex-shrink-0 bg-brand-600 hover:bg-brand-700 text-white font-semibold text-sm px-5 py-2.5 rounded-xl transition-colors whitespace-nowrap"
+              >
+                Create account
+              </a>
+            </div>
+
+            <p className="text-xs text-gray-400">
+              By creating an account, you agree to InfoSign's{' '}
+              <span className="text-brand-600 font-medium cursor-pointer hover:underline">Privacy Policy</span>
+              {' '}and{' '}
+              <span className="text-brand-600 font-medium cursor-pointer hover:underline">Terms of Use</span>
+            </p>
+
+            <div className="mt-5 pt-5 border-t border-gray-100">
+              <p className="text-xs text-gray-400">
+                Already have an account?{' '}
+                <a href="/login" className="text-brand-600 hover:underline font-semibold">Log in</a>
+              </p>
+            </div>
           </div>
-          <a href="/dashboard" className="btn-primary w-full justify-center">View Dashboard</a>
+        ) : (
+          /* ── Registered user: existing crypto success card ── */
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-card p-8 max-w-md w-full">
+            <div className="bg-brand-50 border border-brand-100 rounded-xl p-4 mb-6 text-left">
+              <div className="flex items-center gap-2 mb-2">
+                <svg className="w-4 h-4 text-brand-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/>
+                </svg>
+                <span className="text-xs font-semibold text-brand-700">Cryptographic Signature Applied</span>
+              </div>
+              <p className="text-xs text-brand-600">Algorithm: SHA-256 + RSA-2048 · Standard: PKCS#7 / ISO 32000</p>
+              <p className="text-xs text-gray-400 mt-1">Verified by InfoSign Internal CA</p>
+            </div>
+            <a href="/dashboard" className="btn-primary w-full justify-center">View Dashboard</a>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ── Declined terminal screen ─────────────────────────────────────────────
+  if (step === 'declined') {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4">
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-card p-8 max-w-md w-full text-center">
+          <div className="w-14 h-14 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
+            <svg className="w-7 h-7 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/>
+            </svg>
+          </div>
+          <h2 className="text-lg font-semibold text-gray-900 mb-2">Signing Declined</h2>
+          <p className="text-sm text-gray-500 leading-relaxed">
+            You have declined to sign this document. The sender has been notified.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Declining — shown when user clicks Decline on the eDisclosure gate.
+  // The PDF is never rendered here so document content is never exposed to
+  // a signer who withheld consent.
+  if (step === 'declining') {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4">
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-card p-8 max-w-md w-full">
+          <div className="w-12 h-12 bg-red-50 rounded-xl flex items-center justify-center mb-5">
+            <svg className="w-6 h-6 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/>
+            </svg>
+          </div>
+          <h2 className="text-lg font-bold text-gray-900 mb-1">Decline to Sign</h2>
+          <p className="text-sm text-gray-500 mb-5">
+            You have chosen not to accept the Electronic Signature Disclosure. Please provide a reason — the sender will be notified.
+          </p>
+          <label className="label block mb-1.5">Reason for declining <span className="text-red-500">*</span></label>
+          <input
+            className="input w-full mb-4"
+            type="text"
+            placeholder="e.g. I need more time to review the document"
+            value={declineReason}
+            onChange={e => setDeclineReason(e.target.value)}
+            autoFocus
+          />
+          <div className="flex gap-3">
+            <button className="btn-secondary flex-1" onClick={() => { setSubmitting(false); setStep('edisclosure'); }}>
+              Go back
+            </button>
+            <button
+              className="btn-danger flex-1"
+              disabled={!declineReason.trim() || submitting}
+              onClick={handleDecline}
+            >
+              {submitting ? 'Submitting…' : 'Confirm Decline'}
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -301,7 +475,7 @@ export function SigningCeremony() {
           setStep('view');
           toast.success('eDisclosure accepted');
         } catch { toast.error('Failed to accept eDisclosure'); }
-      }} onDecline={() => { setDeclineMode(true); setStep('view'); }} />
+      }} onDecline={() => setStep('declining')} />
     );
   }
 
@@ -312,7 +486,6 @@ export function SigningCeremony() {
   const signedCount = captureFields.filter((f: any) => signatureData[f.id]).length;
   // allSigned: either no capture fields (date/text only envelope) OR all capture fields are signed
   const allSigned = captureFields.length === 0 || signedCount === captureFields.length;
-  const captureField = captureFieldId ? fields.find((f: any) => f.id === captureFieldId) : null;
   const remaining = captureFields.length - signedCount;
 
   return (
@@ -364,6 +537,27 @@ export function SigningCeremony() {
 
           <div className="flex items-center gap-2 flex-shrink-0">
             <button className="btn-secondary text-sm py-2" onClick={() => setDeclineMode(!declineMode)}>Decline</button>
+
+            {/* Request Changes button */}
+            {changeRequestSubmitted ? (
+              <div className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-700">
+                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/>
+                </svg>
+                Change Requested
+              </div>
+            ) : (
+              <button
+                className="btn-secondary text-sm py-2 text-amber-700 border-amber-200 hover:bg-amber-50"
+                onClick={() => setShowRequestChanges(true)}
+              >
+                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
+                </svg>
+                Request Changes
+              </button>
+            )}
+
             <button
               className="btn-primary text-sm py-2"
               onClick={handleComplete}
@@ -372,7 +566,10 @@ export function SigningCeremony() {
               {submitting ? (
                 <><span className="w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin"/>Submitting…</>
               ) : allSigned ? (
-                <><svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7"/></svg>Finish Signing</>
+                <>
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7"/></svg>
+                  {changeRequestSubmitted ? 'Sign Anyway' : 'Finish Signing'}
+                </>
               ) : remaining === 1 ? 'Sign 1 more field' : `Sign ${remaining} more fields`}
             </button>
           </div>
@@ -389,7 +586,7 @@ export function SigningCeremony() {
               value={declineReason} onChange={e => setDeclineReason(e.target.value)} />
             <div className="flex gap-2">
               <button className="btn-secondary" onClick={() => setDeclineMode(false)}>Cancel</button>
-              <button className="btn-danger" onClick={handleDecline} disabled={!declineReason}>Confirm Decline</button>
+              <button className="btn-danger" onClick={handleDecline} disabled={!declineReason.trim() || submitting}>Confirm Decline</button>
             </div>
           </div>
         </div>
@@ -425,6 +622,23 @@ export function SigningCeremony() {
                   error={<div className="flex items-center justify-center text-red-400 text-sm" style={{ height: '600px' }}>Failed to load document</div>}>
                   <Page pageNumber={activePage} width={pdfPageWidth} renderTextLayer={false} renderAnnotationLayer={false}/>
                 </Document>
+              ) : pdfLoadError ? (
+                <div className="flex flex-col items-center justify-center gap-3 text-center" style={{ height: '600px' }}>
+                  <p className="text-sm text-gray-500">Couldn't load the document preview.</p>
+                  <button
+                    className="btn-secondary text-sm py-1.5 px-4"
+                    onClick={() => {
+                      setPdfLoadError(false);
+                      const docUrl = signingApi.getDocumentUrl(token!);
+                      fetch(docUrl, { credentials: 'include' })
+                        .then(r => r.blob())
+                        .then(blob => setPdfBlobUrl(URL.createObjectURL(blob)))
+                        .catch(() => setPdfLoadError(true));
+                    }}
+                  >
+                    Try again
+                  </button>
+                </div>
               ) : (
                 <div className="flex items-center justify-center" style={{ height: '600px' }}>
                   <div className="w-8 h-8 border-[3px] border-brand-200 border-t-brand-600 rounded-full animate-spin"/>
@@ -451,14 +665,14 @@ export function SigningCeremony() {
                         left, top, width, height,
                         minWidth: isSig ? '80px' : isInitial ? '60px' : '56px',
                         minHeight: isSig ? '32px' : '22px',
-                        ...(isSig || isInitial
+                        ...(isCapture
                           ? isSigned
                             ? { background: 'rgba(22,163,74,0.06)', border: '1.5px solid #16a34a' }
                             : { background: 'rgba(245,158,11,0.10)', border: '1.5px dashed #d97706', animation: 'pulse 2s infinite' }
                           : { background: 'rgba(22,163,74,0.06)', border: '1.5px solid #16a34a' }
                         ),
                       }}
-                      onClick={() => { if (isCapture && !isSigned) setCaptureFieldId(field.id); }}
+                      onClick={() => { if (isCapture) setShowAdoptModal(true); }}
                     >
                       <div className="w-full h-full flex flex-col items-center justify-center px-1.5 overflow-hidden">
 
@@ -493,11 +707,23 @@ export function SigningCeremony() {
                           </span>
                         )}
 
-                        {/* Contact info / text fields — show pre-filled value */}
-                        {!isSig && !isInitial && !isDate && (
+                        {/* Contact info / text / input fields — show current value */}
+                        {!isSig && !isInitial && !isDate && field.field_type !== 'drawing' && (
                           <span className="text-center font-medium text-green-700 truncate w-full" style={{ fontSize: '9px' }}>
-                            {field.preview_data || field.field_type}
+                            {signatureData[field.id] || field.preview_data || field.field_type}
                           </span>
+                        )}
+
+                        {/* Drawing overlay — show thumbnail if captured */}
+                        {field.field_type === 'drawing' && (
+                          signatureData[field.id] ? (
+                            <img src={signatureData[field.id]} alt="drawing" className="w-full h-full object-contain p-0.5"/>
+                          ) : (
+                            <>
+                              <svg className="w-3 h-3 text-amber-600 mb-0.5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>
+                              <span className="font-semibold text-amber-700 text-center leading-none" style={{ fontSize: '8px' }}>Draw Here</span>
+                            </>
+                          )
                         )}
 
                       </div>
@@ -517,7 +743,7 @@ export function SigningCeremony() {
           </div>
           <div className="flex-1 overflow-y-auto p-3 space-y-2">
             {fields.map((field: any) => {
-              const isCaptureType = needsCapture(field);
+              const isSigInitials = field.field_type === 'signature' || field.field_type === 'initials';
               const confirmed = signatureData[field.id];
               const hasPrefill = field.preview_data && !confirmed;
 
@@ -542,19 +768,19 @@ export function SigningCeremony() {
                     <span className="text-[10px] text-gray-400 bg-gray-50 px-1.5 py-0.5 rounded">Page {field.page_number}</span>
                   </div>
 
-                  {isCaptureType && confirmed && (
+                  {isSigInitials && confirmed && (
                     <div>
                       <img src={confirmed} alt={field.field_type} className="h-10 w-full object-contain mb-2 rounded" />
                       <div className="flex gap-2">
                         <button className="text-xs text-red-400 hover:text-red-600 font-medium transition-colors"
                           onClick={() => setSignatureData(p => { const n = { ...p }; delete n[field.id]; return n; })}>Clear</button>
                         <button className="text-xs text-brand-600 hover:text-brand-700 font-medium transition-colors"
-                          onClick={() => setCaptureFieldId(field.id)}>Change</button>
+                          onClick={() => setShowAdoptModal(true)}>Change</button>
                       </div>
                     </div>
                   )}
 
-                  {isCaptureType && hasPrefill && (
+                  {isSigInitials && hasPrefill && (
                     <div>
                       <img src={field.preview_data} alt="pre-filled" className="h-10 w-full object-contain mb-2 opacity-60 rounded" />
                       <div className="flex gap-2">
@@ -563,15 +789,15 @@ export function SigningCeremony() {
                           Use this
                         </button>
                         <button className="btn-secondary text-xs py-1 px-2"
-                          onClick={() => setCaptureFieldId(field.id)}>Change</button>
+                          onClick={() => setShowAdoptModal(true)}>Change</button>
                       </div>
                     </div>
                   )}
 
-                  {isCaptureType && !confirmed && !hasPrefill && (
+                  {isSigInitials && !confirmed && !hasPrefill && (
                     <button
                       className="w-full text-center py-2 text-xs font-semibold text-brand-600 hover:text-brand-700 bg-brand-50 hover:bg-brand-100 rounded-lg transition-colors"
-                      onClick={() => setCaptureFieldId(field.id)}
+                      onClick={() => setShowAdoptModal(true)}
                     >
                       Click to sign
                     </button>
@@ -579,6 +805,83 @@ export function SigningCeremony() {
 
                   {field.field_type === 'date' && (
                     <p className="text-sm text-gray-700 font-medium">{signatureData[field.id] || new Date().toLocaleDateString('en-IN')}</p>
+                  )}
+
+                  {/* Auto-filled contact info: name, email */}
+                  {(field.field_type === 'name' || field.field_type === 'email') && (
+                    <div className="bg-gray-50 rounded-lg px-2.5 py-1.5">
+                      <p className="text-xs text-gray-700 font-medium truncate">{signatureData[field.id] || field.preview_data || '—'}</p>
+                      <p className="text-[10px] text-gray-400 mt-0.5">Auto-filled</p>
+                    </div>
+                  )}
+
+                  {/* Signer-fillable text inputs: company, title, text, number, dropdown, radio */}
+                  {(['company','title','text','number','dropdown','radio'] as string[]).includes(field.field_type) && (
+                    <input
+                      type={field.field_type === 'number' ? 'number' : 'text'}
+                      className="w-full text-xs border border-gray-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-brand-200 focus:border-brand-400 text-gray-700 bg-white"
+                      placeholder={`Enter ${field.field_type}…`}
+                      value={signatureData[field.id] || ''}
+                      onChange={e => setSignatureData(p => ({ ...p, [field.id]: e.target.value }))}
+                    />
+                  )}
+
+                  {/* Note — textarea */}
+                  {field.field_type === 'note' && (
+                    <textarea
+                      className="w-full text-xs border border-gray-200 rounded-lg px-2 py-1.5 resize-none focus:outline-none focus:ring-2 focus:ring-brand-200 focus:border-brand-400 text-gray-700 bg-white"
+                      rows={2}
+                      placeholder="Enter note…"
+                      value={signatureData[field.id] || ''}
+                      onChange={e => setSignatureData(p => ({ ...p, [field.id]: e.target.value }))}
+                    />
+                  )}
+
+                  {/* Checkbox toggle */}
+                  {field.field_type === 'checkbox' && (
+                    <button
+                      className={`flex items-center gap-2 text-xs font-medium px-3 py-2 rounded-lg border transition-all w-full ${
+                        signatureData[field.id] === '✓ Checked'
+                          ? 'bg-brand-50 border-brand-300 text-brand-700'
+                          : 'bg-white border-gray-200 text-gray-600 hover:border-gray-300'
+                      }`}
+                      onClick={() => setSignatureData(p => ({
+                        ...p,
+                        [field.id]: p[field.id] === '✓ Checked' ? '' : '✓ Checked',
+                      }))}
+                    >
+                      <div className={`w-4 h-4 rounded border-2 flex-shrink-0 flex items-center justify-center ${
+                        signatureData[field.id] === '✓ Checked' ? 'bg-brand-600 border-brand-600' : 'border-gray-300'
+                      }`}>
+                        {signatureData[field.id] === '✓ Checked' && (
+                          <svg className="w-2.5 h-2.5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7"/>
+                          </svg>
+                        )}
+                      </div>
+                      {signatureData[field.id] === '✓ Checked' ? 'Checked' : 'Click to check'}
+                    </button>
+                  )}
+
+                  {/* Drawing — capture modal (same UX as signature) */}
+                  {field.field_type === 'drawing' && confirmed && (
+                    <div>
+                      <img src={confirmed} alt="drawing" className="h-10 w-full object-contain mb-2 rounded" />
+                      <div className="flex gap-2">
+                        <button className="text-xs text-red-400 hover:text-red-600 font-medium transition-colors"
+                          onClick={() => setSignatureData(p => { const n = { ...p }; delete n[field.id]; return n; })}>Clear</button>
+                        <button className="text-xs text-brand-600 hover:text-brand-700 font-medium transition-colors"
+                          onClick={() => setShowAdoptModal(true)}>Change</button>
+                      </div>
+                    </div>
+                  )}
+                  {field.field_type === 'drawing' && !confirmed && (
+                    <button
+                      className="w-full text-center py-2 text-xs font-semibold text-brand-600 hover:text-brand-700 bg-brand-50 hover:bg-brand-100 rounded-lg transition-colors"
+                      onClick={() => setShowAdoptModal(true)}
+                    >
+                      Click to draw
+                    </button>
                   )}
                 </div>
               );
@@ -592,12 +895,28 @@ export function SigningCeremony() {
         </div>
       </div>
 
-      {/* ── Signature Capture Modal ── */}
-      {captureFieldId && captureField && (
+      {/* ── Adopt Your Signature Modal ── */}
+      {showAdoptModal && (
         <SignatureCaptureModal
-          fieldType={captureField.field_type === 'initials' ? 'initials' : 'signature'}
-          onConfirm={handleCaptureConfirm}
-          onCancel={() => setCaptureFieldId(null)}
+          fullName={context?.recipient?.full_name || user?.full_name || ''}
+          onAdopt={handleAdopt}
+          onCancel={() => setShowAdoptModal(false)}
+          savedSignature={savedSignature}
+          savedInitials={savedInitials}
+        />
+      )}
+
+      {/* ── Request Changes Modal ── */}
+      {showRequestChanges && token && (
+        <RequestChangesModal
+          token={token}
+          envelopeSubject={context?.envelope?.subject || 'Document'}
+          senderName={context?.senderName}
+          onClose={() => setShowRequestChanges(false)}
+          onSubmitted={() => {
+            setChangeRequestSubmitted(true);
+            setShowRequestChanges(false);
+          }}
         />
       )}
     </div>

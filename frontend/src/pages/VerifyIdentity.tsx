@@ -330,7 +330,7 @@ export function VerifyIdentity() {
 
             <div className="flex gap-3 mt-6">
               <button className="btn-secondary" onClick={() => setStep('phone')}>← Back</button>
-              <button className="btn-primary flex-1" onClick={verifyOTP} disabled={loading || otp.length !== 6}>
+              <button className="btn-primary fle x-1" onClick={verifyOTP} disabled={loading || otp.length !== 6}>
                 {loading ? (
                   <span className="flex items-center justify-center gap-2"><span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"/>Verifying…</span>
                 ) : 'Verify Code →'}
@@ -341,6 +341,7 @@ export function VerifyIdentity() {
             </button>
           </motion.div>
         )}
+        
 
         {/* ── Done ── */}
         {step === 'done' && (

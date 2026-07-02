@@ -8,13 +8,22 @@ const api = axios.create({
 
 // Attach JWT token from memory
 let accessToken: string | null = null;
+let tokenChangeCallback: ((token: string | null) => void) | null = null;
 
 export function setAccessToken(token: string | null): void {
   accessToken = token;
+  tokenChangeCallback?.(token);
 }
 
 export function getAccessToken(): string | null {
   return accessToken;
+}
+
+// Register a single listener that fires whenever the access token changes.
+// Used by useSocket to reconnect with a fresh token after a silent refresh.
+// Only one listener is supported — calling this again replaces the previous one.
+export function onAccessTokenChange(cb: (token: string | null) => void): void {
+  tokenChangeCallback = cb;
 }
 
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {

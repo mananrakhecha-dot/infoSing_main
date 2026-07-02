@@ -119,18 +119,43 @@ export function Login() {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [focused, setFocused] = useState<'email' | 'password' | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [resendState, setResendState] = useState<'idle' | 'sending' | 'sent'>('idle');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    setErrorMsg(null);
     try {
       await login(form.email, form.password);
       toast.success('Welcome back!');
-      navigate('/home');
+      const returnTo = searchParams.get('returnTo');
+      const safePath = returnTo?.startsWith('/') ? returnTo : '/home';
+      navigate(safePath);
     } catch (err: any) {
-      toast.error(err.response?.data?.error || 'Login failed');
+      const msg = err.response?.data?.error || 'Login failed. Please check your credentials.';
+      setErrorMsg(msg);
+      setResendState('idle');
+      toast.error(msg, { duration: 5000 });
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!form.email || resendState !== 'idle') return;
+    setResendState('sending');
+    try {
+      await fetch('/api/auth/resend-verification', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: form.email }),
+      });
+      setResendState('sent');
+      toast.success('Verification email sent! Check your inbox.');
+    } catch {
+      setResendState('idle');
+      toast.error('Failed to resend. Please try again.');
     }
   };
 
@@ -261,7 +286,7 @@ export function Login() {
                     type="email"
                     placeholder="you@example.com"
                     value={form.email}
-                    onChange={e => setForm(f => ({ ...f, email: e.target.value }))}
+                    onChange={e => { setForm(f => ({ ...f, email: e.target.value })); setErrorMsg(null); }}
                     onFocus={() => setFocused('email')}
                     onBlur={() => setFocused(null)}
                     required
@@ -294,7 +319,7 @@ export function Login() {
                     type={showPassword ? 'text' : 'password'}
                     placeholder="Your password"
                     value={form.password}
-                    onChange={e => setForm(f => ({ ...f, password: e.target.value }))}
+                    onChange={e => { setForm(f => ({ ...f, password: e.target.value })); setErrorMsg(null); }}
                     onFocus={() => setFocused('password')}
                     onBlur={() => setFocused(null)}
                     required
@@ -310,6 +335,41 @@ export function Login() {
                   </button>
                 </div>
               </div>
+
+              {/* Inline error */}
+              {errorMsg && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-700"
+                >
+                  <div className="flex items-start gap-2">
+                    <svg className="w-4 h-4 mt-0.5 flex-shrink-0 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"/>
+                    </svg>
+                    <span>{errorMsg}</span>
+                  </div>
+                  {errorMsg.toLowerCase().includes('verify your email') && (
+                    <div className="mt-2.5 pl-6">
+                      {resendState === 'sent' ? (
+                        <span className="text-green-700 font-medium text-xs flex items-center gap-1">
+                          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                          Verification email sent — check your inbox
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={handleResendVerification}
+                          disabled={resendState === 'sending' || !form.email}
+                          className="text-xs font-medium text-red-700 underline underline-offset-2 hover:text-red-900 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                        >
+                          {resendState === 'sending' ? 'Sending…' : 'Resend verification email'}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </motion.div>
+              )}
 
               {/* Submit */}
               <motion.button

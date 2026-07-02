@@ -23,6 +23,16 @@ const ResetPassword    = lazy(() => import('./pages/ResetPassword').then(m => ({
 const HomePage         = lazy(() => import('./pages/HomePage'));
 const SignDocument     = lazy(() => import('./pages/SignDocument'));
 const AdminUsers       = lazy(() => import('./pages/AdminUsers').then(m => ({ default: m.AdminUsers })));
+const Inbox            = lazy(() => import('./pages/Inbox'));
+const BulkSendList     = lazy(() => import('./pages/BulkSendList'));
+const BulkSend         = lazy(() => import('./pages/BulkSend'));
+const BulkSendDetail   = lazy(() => import('./pages/BulkSendDetail'));
+const OAuthCallback    = lazy(() => import('./pages/OAuthCallback'));
+const AcceptInvite     = lazy(() => import('./pages/AcceptInvite').then(m => ({ default: m.AcceptInvite })));
+const SettingsUsers    = lazy(() => import('./pages/SettingsUsers').then(m => ({ default: m.SettingsUsers })));
+const SettingsTeams    = lazy(() => import('./pages/SettingsTeams').then(m => ({ default: m.SettingsTeams })));
+const AdminActivity        = lazy(() => import('./pages/AdminActivity').then(m => ({ default: m.AdminActivity })));
+const SettingsOrganization = lazy(() => import('./pages/SettingsOrganization').then(m => ({ default: m.SettingsOrganization })));
 
 function ProtectedRoute({ children, adminOnly = false }: { children: React.ReactNode; adminOnly?: boolean }) {
   const { user, loading } = useAuth();
@@ -64,13 +74,18 @@ function AppRoutes() {
       <Route path="/forgot-password" element={<PublicRoute><ForgotPassword /></PublicRoute>} />
       <Route path="/reset-password" element={<ResetPassword />} />
 
+      {/* OAuth handoff — no auth guard needed */}
+      <Route path="/oauth/callback" element={<OAuthCallback />} />
+
       {/* Public signing routes — no auth needed */}
       <Route path="/sign/:token" element={<SigningCeremony />} />
       <Route path="/verify/:envelopeId" element={<VerifyCertificate />} />
+      <Route path="/accept-invite/:token" element={<AcceptInvite />} />
 
       {/* Protected routes */}
-      <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
-      <Route path="/envelopes" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+      <Route path="/documents" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+      <Route path="/dashboard" element={<Navigate to="/documents" replace />} />
+      <Route path="/envelopes" element={<Navigate to="/documents" replace />} />
       <Route path="/envelopes/new" element={<ProtectedRoute><NewEnvelope /></ProtectedRoute>} />
       <Route path="/envelopes/:id" element={<ProtectedRoute><EnvelopeDetail /></ProtectedRoute>} />
       <Route path="/verify-identity" element={<ProtectedRoute><VerifyIdentity /></ProtectedRoute>} />
@@ -79,6 +94,14 @@ function AppRoutes() {
       <Route path="/admin/users" element={<ProtectedRoute adminOnly><AdminUsers /></ProtectedRoute>} />
       <Route path="/home" element={<ProtectedRoute><HomePage /></ProtectedRoute>} />
       <Route path="/sign-document" element={<ProtectedRoute><SignDocument /></ProtectedRoute>} />
+      <Route path="/inbox"           element={<ProtectedRoute><Inbox /></ProtectedRoute>} />
+      <Route path="/bulk-send"       element={<ProtectedRoute><BulkSendList /></ProtectedRoute>} />
+      <Route path="/bulk-send/new"   element={<ProtectedRoute><BulkSend /></ProtectedRoute>} />
+      <Route path="/bulk-send/:id"   element={<ProtectedRoute><BulkSendDetail /></ProtectedRoute>} />
+      <Route path="/settings/organization" element={<ProtectedRoute><SettingsOrganization /></ProtectedRoute>} />
+      <Route path="/settings/users"  element={<ProtectedRoute><SettingsUsers /></ProtectedRoute>} />
+      <Route path="/settings/teams"  element={<ProtectedRoute><SettingsTeams /></ProtectedRoute>} />
+      <Route path="/settings/admin-activity" element={<ProtectedRoute><AdminActivity /></ProtectedRoute>} />
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

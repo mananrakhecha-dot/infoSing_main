@@ -1,8 +1,36 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { verifyApi } from '../api/envelopes';
 import { StatusBadge, IdentityBadge } from '../components/StatusBadge';
 import { motion } from 'framer-motion';
+
+// Returns hex hash of file. Uses Web Crypto when available (HTTPS / localhost).
+// Falls back to the server-side endpoint when running over plain HTTP (e.g. LAN IP),
+// where crypto.subtle is blocked by the browser's secure-context requirement.
+async function sha256Hex(
+  file: File,
+  envelopeId: string,
+): Promise<{ hex: string; serverMatch?: boolean }> {
+  if (window.isSecureContext && crypto?.subtle) {
+    const buf = await file.arrayBuffer();
+    const hashBuf = await crypto.subtle.digest('SHA-256', buf);
+    const hex = Array.from(new Uint8Array(hashBuf))
+      .map(b => b.toString(16).padStart(2, '0'))
+      .join('');
+    return { hex };
+  }
+
+  // Non-secure context (HTTP over LAN): send raw bytes to server for hashing
+  const buf = await file.arrayBuffer();
+  const resp = await fetch(`/api/verify/${envelopeId}/check`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: buf,
+  });
+  if (!resp.ok) throw new Error('Server hash check failed');
+  const { computed, match } = await resp.json();
+  return { hex: computed, serverMatch: match };
+}
 
 // ── Hash cell with copy button ────────────────────────────────────────────────
 function HashCell({ hash }: { hash: string }) {
@@ -43,6 +71,37 @@ export function VerifyCertificate() {
   const [data, setData]     = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError]   = useState('');
+
+  // Document verification
+  const [dragOver, setDragOver]     = useState(false);
+  const [verifyStatus, setVerifyStatus] = useState<'idle'|'hashing'|'match'|'mismatch'|'error'>('idle');
+  const isSecure = window.isSecureContext;
+  const [computedHash, setComputedHash] = useState('');
+  const [fileName, setFileName]     = useState('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  // Track drag depth so onDragLeave doesn't fire when moving over child elements
+  const dragDepth = useRef(0);
+
+  async function handleFile(file: File) {
+    if (!file.name.toLowerCase().endsWith('.pdf')) return;
+    setFileName(file.name);
+    setVerifyStatus('hashing');
+    setComputedHash('');
+    try {
+      const { hex, serverMatch } = await sha256Hex(file, envelopeId!);
+      setComputedHash(hex);
+      if (serverMatch !== undefined) {
+        // Server already compared — trust its result directly
+        setVerifyStatus(serverMatch ? 'match' : 'mismatch');
+      } else {
+        const expected = (data?.document?.sha256Hash ?? '').toLowerCase().trim();
+        setVerifyStatus(hex === expected ? 'match' : 'mismatch');
+      }
+    } catch (e) {
+      console.error('Hash computation failed:', e);
+      setVerifyStatus('error');
+    }
+  }
 
   useEffect(() => {
     if (!envelopeId) return;
@@ -188,11 +247,146 @@ export function VerifyCertificate() {
           </motion.div>
         )}
 
+        {/* ── Verify Your Document ── */}
+        {data?.document && (
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.28, duration: 0.4 }}
+            className="bg-white rounded-2xl border border-gray-100 shadow-card p-5"
+          >
+            <div className="flex items-center gap-2 mb-4">
+              <svg className="w-4 h-4 text-brand-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/>
+              </svg>
+              <h2 className="text-sm font-semibold text-gray-900">Verify Your Document</h2>
+            </div>
+
+            <p className="text-xs text-gray-500 mb-4 leading-relaxed">
+              Drop the signed PDF you received below. We'll compute its SHA-256 hash
+              {isSecure
+                ? ' in your browser and compare it to the hash on record — no file is uploaded to any server.'
+                : ' on the InfoSign server and compare it to the hash on record.'}
+            </p>
+
+            {/* Drop zone — using <label> so clicking it natively opens the file picker
+                without any JS .click() call, avoiding the propagation-loop bug */}
+            <input
+              ref={fileInputRef}
+              id="pdf-verify-input"
+              type="file"
+              accept=".pdf"
+              className="sr-only"
+              onChange={e => { const f = e.target.files?.[0]; if (f) { handleFile(f); e.target.value = ''; } }}
+            />
+            <label
+              htmlFor="pdf-verify-input"
+              onDragEnter={e => { e.preventDefault(); dragDepth.current++; setDragOver(true); }}
+              onDragOver={e => { e.preventDefault(); }}
+              onDragLeave={() => { dragDepth.current--; if (dragDepth.current === 0) setDragOver(false); }}
+              onDrop={e => {
+                e.preventDefault();
+                dragDepth.current = 0;
+                setDragOver(false);
+                const f = e.dataTransfer.files[0];
+                if (f) handleFile(f);
+              }}
+              className={`relative border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition-all duration-200 block ${
+                dragOver
+                  ? 'border-brand-400 bg-brand-50'
+                  : verifyStatus === 'match'
+                  ? 'border-green-300 bg-green-50'
+                  : verifyStatus === 'mismatch'
+                  ? 'border-red-300 bg-red-50'
+                  : 'border-gray-200 hover:border-brand-300 hover:bg-gray-50'
+              }`}
+            >
+
+              {verifyStatus === 'idle' && (
+                <>
+                  <svg className="w-8 h-8 text-gray-300 mx-auto mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m6.75 12H9m1.5-12H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z"/>
+                  </svg>
+                  <p className="text-sm font-medium text-gray-600">Drop signed PDF here</p>
+                  <p className="text-xs text-gray-400 mt-1">or click to browse</p>
+                </>
+              )}
+
+              {verifyStatus === 'hashing' && (
+                <div className="flex flex-col items-center gap-2">
+                  <div className="w-7 h-7 border-[3px] border-brand-200 border-t-brand-600 rounded-full animate-spin"/>
+                  <p className="text-sm text-gray-500">Computing SHA-256…</p>
+                </div>
+              )}
+
+              {verifyStatus === 'match' && (
+                <div className="flex flex-col items-center gap-2">
+                  <div className="w-10 h-10 bg-green-100 rounded-full flex items-center justify-center">
+                    <svg className="w-5 h-5 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7"/>
+                    </svg>
+                  </div>
+                  <p className="text-sm font-semibold text-green-700">Document is authentic</p>
+                  <p className="text-xs text-green-600">{fileName} · Hash matches exactly</p>
+                </div>
+              )}
+
+              {verifyStatus === 'mismatch' && (
+                <div className="flex flex-col items-center gap-2">
+                  <div className="w-10 h-10 bg-red-100 rounded-full flex items-center justify-center">
+                    <svg className="w-5 h-5 text-red-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                    </svg>
+                  </div>
+                  <p className="text-sm font-semibold text-red-700">Hash mismatch — document may be tampered</p>
+                  <p className="text-xs text-red-500">{fileName}</p>
+                </div>
+              )}
+
+              {verifyStatus === 'error' && (
+                <div className="flex flex-col items-center gap-2">
+                  <div className="w-10 h-10 bg-orange-100 rounded-full flex items-center justify-center">
+                    <svg className="w-5 h-5 text-orange-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"/>
+                    </svg>
+                  </div>
+                  <p className="text-sm font-semibold text-orange-700">Verification failed</p>
+                  <p className="text-xs text-orange-500">Make sure it is a valid PDF and try again</p>
+                </div>
+              )}
+            </label>
+
+            {/* Show computed hash after check */}
+            {computedHash && (
+              <div className="mt-3 space-y-2">
+                <div className={`rounded-lg p-3 border text-xs font-mono break-all ${
+                  verifyStatus === 'match'
+                    ? 'bg-green-50 border-green-200 text-green-800'
+                    : 'bg-red-50 border-red-200 text-red-800'
+                }`}>
+                  <span className="font-sans font-semibold text-[10px] uppercase tracking-wider block mb-1 opacity-70">
+                    Your file's SHA-256
+                  </span>
+                  {computedHash}
+                </div>
+                {(verifyStatus === 'match' || verifyStatus === 'mismatch' || verifyStatus === 'error') && (
+                  <button
+                    onClick={e => { e.stopPropagation(); setVerifyStatus('idle'); setComputedHash(''); setFileName(''); if (fileInputRef.current) fileInputRef.current.value = ''; }}
+                    className="text-xs text-gray-400 hover:text-gray-600 transition-colors"
+                  >
+                    Try another file
+                  </button>
+                )}
+              </div>
+            )}
+          </motion.div>
+        )}
+
         {/* ── Signers ── */}
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.28, duration: 0.4 }}
+          transition={{ delay: 0.35, duration: 0.4 }}
           className="bg-white rounded-2xl border border-gray-100 shadow-card p-5"
         >
           <h2 className="text-sm font-semibold text-gray-900 mb-4">

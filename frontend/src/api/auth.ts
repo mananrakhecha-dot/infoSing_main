@@ -9,6 +9,9 @@ export interface User {
   edisclosure_accepted: boolean;
   phone_verified: boolean;
   phone_number?: string;
+  org_id?: string | null;
+  org_role?: string | null;
+  team_id?: string | null;
 }
 
 export const authApi = {
@@ -56,4 +59,12 @@ export const authApi = {
 
   resetPassword: (token: string, password: string) =>
     api.post<{ message: string }>("/auth/reset-password", { token, password }),
+
+  getSavedSignatures: () =>
+    api.get<{ saved_signature_png?: string; saved_initials_png?: string }>(
+      "/auth/signatures",
+    ),
+
+  saveSignature: (type: "signature" | "initials", data_url: string) =>
+    api.patch<{ message: string }>("/auth/signatures", { type, data_url }),
 };

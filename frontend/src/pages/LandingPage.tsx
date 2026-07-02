@@ -1082,9 +1082,12 @@ function PricingSection() {
 
         {/* Toggle */}
         <div className="flex items-center justify-center gap-3 mb-12">
-          <span className={cn("text-sm font-medium transition-colors", isMonthly ? "text-gray-900" : "text-gray-400")}>
+          <button
+            onClick={() => setIsMonthly(true)}
+            className={cn("text-sm font-medium transition-colors cursor-pointer", isMonthly ? "text-gray-900" : "text-gray-400 hover:text-gray-600")}
+          >
             Monthly
-          </span>
+          </button>
           <button
             ref={switchRef}
             onClick={handleToggle}
@@ -1099,9 +1102,12 @@ function PricingSection() {
               !isMonthly && "translate-x-5"
             )} />
           </button>
-          <span className={cn("text-sm font-medium transition-colors", !isMonthly ? "text-gray-900" : "text-gray-400")}>
+          <button
+            onClick={() => { if (isMonthly) handleToggle(); }}
+            className={cn("text-sm font-medium transition-colors cursor-pointer", !isMonthly ? "text-gray-900" : "text-gray-400 hover:text-gray-600")}
+          >
             Annual
-          </span>
+          </button>
           <span className="text-xs font-semibold text-brand-700 bg-brand-50 border border-brand-200 px-2.5 py-1 rounded-full">
             Save 20%
           </span>

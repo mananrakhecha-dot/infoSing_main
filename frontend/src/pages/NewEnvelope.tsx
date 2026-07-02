@@ -1,10 +1,9 @@
 ﻿import React, { useState, useRef, useCallback, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import Draggable from 'react-draggable';
 import { Document, Page, pdfjs } from 'react-pdf';
 import { envelopeApi, SignatureField } from '../api/envelopes';
 import { Layout } from '../components/Layout';
-import { SignatureCaptureModal } from '../components/SignatureCaptureModal';
 import { useAuth } from '../hooks/useAuth';
 import toast from 'react-hot-toast';
 
@@ -20,14 +19,14 @@ interface RecipientForm {
   full_name: string;
   order_index: number;
   auth_required: 'SES' | 'AES';
+  recipient_type: 'SIGNER' | 'CC';
 }
 
 type FieldType =
   | 'signature' | 'initials' | 'date' | 'text'
   | 'name' | 'email' | 'company' | 'title'
   | 'number' | 'checkbox' | 'dropdown' | 'radio' | 'timestamp'
-  | 'approve' | 'decline' | 'stamp'
-  | 'note' | 'formula' | 'attachment' | 'drawing';
+  | 'note' | 'drawing';
 
 interface FieldOnPage {
   id: string;
@@ -56,12 +55,7 @@ const FIELD_CONFIG: Record<FieldType, { label: string; icon: string; w: number; 
   checkbox:   { label: 'Checkbox',    icon: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z', w: 6, h: 6 },
   dropdown:   { label: 'Dropdown',    icon: 'M8 9l4-4 4 4m0 6l-4 4-4-4', w: 18, h: 5 },
   radio:      { label: 'Radio',       icon: 'M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z', w: 6, h: 6 },
-  approve:    { label: 'Approve',     icon: 'M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z', w: 14, h: 6 },
-  decline:    { label: 'Decline',     icon: 'M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636', w: 14, h: 6 },
-  stamp:      { label: 'Stamp',       icon: 'M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z', w: 14, h: 6 },
   note:       { label: 'Note',        icon: 'M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z', w: 16, h: 6 },
-  formula:    { label: 'Formula',     icon: 'M4.871 4A17.926 17.926 0 003 12c0 2.874.673 5.59 1.871 8m14.13 0a17.926 17.926 0 001.87-8c0-2.874-.673-5.59-1.87-8M9 9h1.246a1 1 0 01.961.725l1.586 5.55a1 1 0 00.961.725H15m1-7h-.08a2 2 0 00-1.519.698L9.6 15.302A2 2 0 018.08 16H8', w: 18, h: 5 },
-  attachment: { label: 'Attachment',  icon: 'M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13', w: 16, h: 6 },
   drawing:    { label: 'Drawing',     icon: 'M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z', w: 20, h: 6 },
 };
 
@@ -87,41 +81,30 @@ const RECIPIENT_BADGE_COLORS = [
 export function NewEnvelope() {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const resumeId = searchParams.get('resume');
   const [step, setStep] = useState<WizardStep>('upload');
+  const [resumeLoading, setResumeLoading] = useState(!!resumeId);
 
-  // AES gate — must be placed before any hooks that depend on step
-  if (user && user.identity_level !== 'AES') {
-    return (
-      <Layout noSidebar>
-        <div className="max-w-md mx-auto mt-16">
-          <div className="card text-center space-y-4">
-            <div className="w-14 h-14 rounded-2xl bg-amber-50 flex items-center justify-center mx-auto">
-              <svg xmlns="http://www.w3.org/2000/svg" className="w-7 h-7 text-amber-500" fill="none" viewBox="0 0 24 24" strokeWidth={1.7} stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z"/>
-              </svg>
-            </div>
-            <div>
-              <h2 className="text-lg font-bold text-gray-900">Advanced Verification Required</h2>
-              <p className="text-sm text-gray-500 mt-1">Sending documents for signature requires AES — a verified phone number.</p>
-            </div>
-            <Link to="/verify-identity" className="btn-primary inline-flex items-center gap-2">
-              Complete Verification →
-            </Link>
-          </div>
-        </div>
-      </Layout>
-    );
-  }
+  // No identity gate — any authenticated user can create and send envelopes
   const [loading, setLoading] = useState(false);
 
   // Upload step
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
+  const [shareWithTeam, setShareWithTeam] = useState(false);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [envelopeId, setEnvelopeId] = useState('');
   const [documentId, setDocumentId] = useState('');
   const [pageCount, setPageCount] = useState(0);
+  const [previewPageCount, setPreviewPageCount] = useState(0);
   const [pdfPageWidth, setPdfPageWidth] = useState(600);
+  const [docDisplayName, setDocDisplayName] = useState('');
+  const [docMenuOpen, setDocMenuOpen] = useState(false);
+  const [docViewOpen, setDocViewOpen] = useState(false);
+  const [docBlobUrl, setDocBlobUrl] = useState<string | null>(null);
+  const [docRenaming, setDocRenaming] = useState(false);
+  const [docRenameValue, setDocRenameValue] = useState('');
 
   useEffect(() => {
     const measure = () => {
@@ -134,8 +117,52 @@ export function NewEnvelope() {
 
   // Recipients step
   const [recipients, setRecipients] = useState<RecipientForm[]>([
-    { email: '', full_name: '', order_index: 1, auth_required: 'AES' }
+    { email: '', full_name: '', order_index: 1, auth_required: 'SES', recipient_type: 'SIGNER' }
   ]);
+  const [signingOrderEnabled, setSigningOrderEnabled] = useState(false);
+  const [draftOrders, setDraftOrders] = useState<Record<number, string>>({});
+
+  const reorderByNumber = (fromIdx: number, toNumber: number) => {
+    const toIdx = Math.max(0, Math.min(recipients.length - 1, toNumber - 1));
+    if (toIdx === fromIdx) return;
+    setRecipients(rs => {
+      const next = [...rs];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return next.map((r, i) => ({ ...r, order_index: i + 1 }));
+    });
+  };
+
+  // Signing deadline (review step)
+  const [deadline, setDeadline] = useState('');
+
+  // Field resize state
+  const [resizing, setResizing] = useState<{
+    id: string; startX: number; startY: number; startW: number; startH: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!resizing) return;
+    const onMove = (e: MouseEvent) => {
+      if (!pageRef.current) return;
+      const pW = pageRef.current.clientWidth || 600;
+      const pH = pageRef.current.scrollHeight || 800;
+      const dx = ((e.clientX - resizing.startX) / pW) * 100;
+      const dy = ((e.clientY - resizing.startY) / pH) * 100;
+      setFields(fs => fs.map(f =>
+        f.id === resizing.id
+          ? { ...f, width: Math.max(5, resizing.startW + dx), height: Math.max(2, resizing.startH + dy) }
+          : f
+      ));
+    };
+    const onUp = () => setResizing(null);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [resizing]);
 
   // Fields step
   const [fields, setFields] = useState<FieldOnPage[]>([]);
@@ -143,6 +170,7 @@ export function NewEnvelope() {
   const [activeRecipient, setActiveRecipient] = useState(0);
   const [activePage, setActivePage] = useState(1);
   const pageRef = useRef<HTMLDivElement>(null);
+  const pdfInputRef = useRef<HTMLInputElement>(null);
 
   // Cursor-follow placement state: when not null, a ghost placeholder follows the mouse
   const [pendingPlacement, setPendingPlacement] = useState<{ type: FieldType; cursorX: number; cursorY: number } | null>(null);
@@ -155,8 +183,74 @@ export function NewEnvelope() {
 
   // ── FIX 1: Compute which recipients have no fields assigned ──────────────
   const recipientsWithNoFields = recipients
-    .map((r, i) => ({ index: i, name: r.full_name || `Recipient ${i + 1}` }))
-    .filter(r => !fields.some(f => f.recipient_index === r.index));
+    .map((r, i) => ({ index: i, name: r.full_name || `Recipient ${i + 1}`, type: r.recipient_type }))
+    .filter(r => r.type !== 'CC' && !fields.some(f => f.recipient_index === r.index));
+
+  // Close doc action menu when clicking outside
+  useEffect(() => {
+    if (!docMenuOpen) return;
+    const close = () => setDocMenuOpen(false);
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [docMenuOpen]);
+
+  const handleDocDownload = () => {
+    if (!pdfFile) return;
+    setDocMenuOpen(false);
+    const url = URL.createObjectURL(pdfFile);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = docDisplayName || pdfFile.name;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Resume draft when ?resume=<id> is present
+  useEffect(() => {
+    if (!resumeId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } = await envelopeApi.get(resumeId);
+        if (cancelled) return;
+        setEnvelopeId(data.id);
+        setSubject(data.subject);
+        setMessage(data.message || '');
+        const doc = data.documents[0];
+        const fileName = doc?.file_name || 'document.pdf';
+        if (doc) {
+          setDocumentId(doc.id);
+          setPageCount(doc.page_count);
+          setDocDisplayName(fileName);
+        }
+        if (data.recipients.length > 0) {
+          setRecipients(data.recipients.map(r => ({
+            email: r.user_email,
+            full_name: r.full_name,
+            order_index: r.order_index,
+            auth_required: r.auth_required,
+            recipient_type: (r.recipient_type as 'SIGNER' | 'CC') || 'SIGNER',
+          })));
+          setStep('review');
+        } else {
+          setStep('recipients');
+        }
+        // Fetch the PDF so the fields editor can render it
+        try {
+          const pdfRes = await envelopeApi.downloadPdf(resumeId);
+          if (!cancelled) {
+            const blob = new Blob([pdfRes.data], { type: 'application/pdf' });
+            setPdfFile(new File([blob], fileName, { type: 'application/pdf' }));
+          }
+        } catch { /* fields editor shows blank canvas if PDF unavailable */ }
+      } catch {
+        if (!cancelled) { toast.error('Failed to load draft'); navigate('/dashboard'); }
+      } finally {
+        if (!cancelled) setResumeLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [resumeId, navigate]);
 
   // Upload + create envelope
   const handleUpload = async () => {
@@ -167,6 +261,7 @@ export function NewEnvelope() {
       fd.append('document', pdfFile);
       fd.append('subject', subject);
       fd.append('message', message);
+      fd.append('share_with_team', String(shareWithTeam));
       const res = await envelopeApi.create(fd);
       setEnvelopeId(res.data.envelopeId);
       setDocumentId(res.data.documentId);
@@ -245,9 +340,15 @@ export function NewEnvelope() {
     setLoading(true);
     try {
       const detail = await envelopeApi.get(envelopeId);
+      for (const f of fields) {
+        if (!detail.data.recipients[f.recipient_index]?.id) {
+          toast.error('Recipient data out of sync — please go back and re-save your recipients.');
+          return;
+        }
+      }
       const fieldPayload: SignatureField[] = fields.map(f => ({
         envelope_document_id: documentId,
-        recipient_id: detail.data.recipients[f.recipient_index]?.id || '',
+        recipient_id: detail.data.recipients[f.recipient_index]!.id,
         page_number: f.page_number,
         x: f.x,
         y: f.y,
@@ -270,7 +371,7 @@ export function NewEnvelope() {
   const handleSend = async () => {
     setLoading(true);
     try {
-      await envelopeApi.send(envelopeId);
+      await envelopeApi.send(envelopeId, deadline ? new Date(deadline).toISOString() : undefined);
       toast.success('Envelope sent! Recipients will receive signing invitations.');
       navigate(`/envelopes/${envelopeId}`);
     } catch (err: any) {
@@ -284,6 +385,20 @@ export function NewEnvelope() {
     { id: 'fields', label: 'Place Fields' },
     { id: 'review', label: 'Review & Send' },
   ];
+
+  // Loading screen while fetching draft data
+  if (resumeLoading) {
+    return (
+      <Layout noSidebar>
+        <div className="max-w-3xl mx-auto flex items-center justify-center py-32">
+          <div className="text-center">
+            <div className="w-8 h-8 border-[3px] border-brand-200 border-t-brand-600 rounded-full animate-spin mx-auto mb-3"/>
+            <p className="text-sm font-medium text-gray-500">Loading your draft…</p>
+          </div>
+        </div>
+      </Layout>
+    );
+  }
 
   // ── Step 3: full-screen editor — renders OUTSIDE Layout ──────────────────
   if (step === 'fields') {
@@ -354,8 +469,7 @@ export function NewEnvelope() {
                   { label: 'Signature',     types: ['signature','initials','date','timestamp'] as FieldType[] },
                   { label: 'Contact info',  types: ['name','email','company','title'] as FieldType[] },
                   { label: 'Inputs',        types: ['text','number','checkbox','dropdown','radio'] as FieldType[] },
-                  { label: 'Actions',       types: ['approve','decline','stamp'] as FieldType[] },
-                  { label: 'Other',         types: ['note','formula','attachment','drawing'] as FieldType[] },
+                  { label: 'Other',         types: ['note','drawing'] as FieldType[] },
                 ] as { label: string; types: FieldType[] }[]).map((section, si) => (
                   <React.Fragment key={section.label}>
                     {si > 0 && <div className="h-px bg-gray-50 mx-3" />}
@@ -456,6 +570,7 @@ export function NewEnvelope() {
                     setPendingPlacement(p => p ? { ...p, cursorX: x, cursorY: y } : null);
                   }}
                   onClick={e => {
+                    if (resizing) return;
                     if (!pendingPlacement || !pageRef.current) return;
                     e.stopPropagation();
                     const rect = pageRef.current.getBoundingClientRect();
@@ -550,6 +665,17 @@ export function NewEnvelope() {
                                   <span className="opacity-40 truncate w-full text-center" style={{ fontSize: '7px' }}>{recip?.full_name?.split(' ')[0] || `R${field.recipient_index + 1}`}</span>
                                 </div>
                               )}
+
+                              {/* Resize handle */}
+                              <div
+                                className="absolute bottom-0 right-0 w-3 h-3 cursor-se-resize z-10 rounded-tl-sm"
+                                style={{ background: isSig || isInitial ? 'rgba(22,163,74,0.5)' : 'rgba(59,130,246,0.5)' }}
+                                onMouseDown={e => {
+                                  e.stopPropagation();
+                                  e.preventDefault();
+                                  setResizing({ id: field.id, startX: e.clientX, startY: e.clientY, startW: field.width, startH: field.height });
+                                }}
+                              />
                             </div>
                           </div>
                         </Draggable>
@@ -598,11 +724,23 @@ export function NewEnvelope() {
                 <button key={i + 1} onClick={() => setActivePage(i + 1)}
                   className={`w-14 rounded border transition-all ${activePage === i + 1 ? 'border-green-400 border-[1.5px]' : 'border-gray-100 hover:border-gray-200'}`}
                   style={{ minHeight: '72px' }}>
-                  <div className="p-1.5 space-y-0.5">
-                    {[80, 60, 90, 70, 85, 55, 75].map((w, j) => (
-                      <div key={j} className="h-1 rounded-sm bg-gray-100" style={{ width: `${w}%` }} />
-                    ))}
-                  </div>
+                  {pdfFile ? (
+                    <Document file={pdfFile} loading={
+                      <div className="p-1.5 space-y-0.5">
+                        {[80, 60, 90, 70, 85, 55, 75].map((w, j) => (
+                          <div key={j} className="h-1 rounded-sm bg-gray-100" style={{ width: `${w}%` }} />
+                        ))}
+                      </div>
+                    }>
+                      <Page pageNumber={i + 1} width={54} renderTextLayer={false} renderAnnotationLayer={false}/>
+                    </Document>
+                  ) : (
+                    <div className="p-1.5 space-y-0.5">
+                      {[80, 60, 90, 70, 85, 55, 75].map((w, j) => (
+                        <div key={j} className="h-1 rounded-sm bg-gray-100" style={{ width: `${w}%` }} />
+                      ))}
+                    </div>
+                  )}
                   <span className={`block text-center text-[9px] pb-1 font-medium ${activePage === i + 1 ? 'text-green-600' : 'text-gray-300'}`}>{i + 1}</span>
                 </button>
               ))}
@@ -610,13 +748,6 @@ export function NewEnvelope() {
           </div>
         </div>
 
-        {captureModalOpen && pendingFieldRef.current && (
-          <SignatureCaptureModal
-            fieldType={pendingFieldRef.current.field_type as 'signature' | 'initials'}
-            onConfirm={handleCaptureConfirm}
-            onCancel={handleCaptureCancel}
-          />
-        )}
       </>
     );
   }
@@ -679,21 +810,114 @@ export function NewEnvelope() {
                 <span className="badge badge-gray">PDF · max 25 MB</span>
               </div>
               <input type="file" accept=".pdf,application/pdf" className="hidden" id="pdf-upload"
-                onChange={e => setPdfFile(e.target.files?.[0] || null)}/>
+                ref={pdfInputRef}
+                onChange={e => {
+                  const f = e.target.files?.[0] || null;
+                  setPdfFile(f);
+                  setPreviewPageCount(0);
+                  if (f) { setDocDisplayName(f.name); setDocMenuOpen(false); setDocRenaming(false); }
+                }}/>
               {pdfFile ? (
-                /* File card — shown after successful selection */
-                <div className="flex items-center gap-3 p-4 bg-brand-50/60 border border-brand-200 rounded-xl">
-                  <div className="w-10 h-10 bg-red-50 border border-red-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                    <svg className="w-5 h-5 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
+                /* Two-column layout: thumbnail card on left, drop zone on right */
+                <div className="flex gap-4 items-stretch min-h-[200px]">
+                  {/* PDF thumbnail card */}
+                  <div className="w-44 flex-shrink-0 border border-gray-200 rounded-xl bg-white shadow-sm flex flex-col">
+                    <div className="flex-1 bg-gray-50 flex items-center justify-center overflow-hidden rounded-t-xl" style={{ minHeight: 148 }}>
+                      <Document
+                        file={pdfFile}
+                        onLoadSuccess={({ numPages }) => setPreviewPageCount(numPages)}
+                        loading={<div className="w-5 h-5 border-2 border-gray-200 border-t-gray-400 rounded-full animate-spin"/>}
+                      >
+                        <Page pageNumber={1} width={160} renderTextLayer={false} renderAnnotationLayer={false}/>
+                      </Document>
+                    </div>
+                    <div className="px-3 py-2.5 border-t border-gray-100">
+                      {docRenaming ? (
+                        <input
+                          autoFocus
+                          className="text-xs font-semibold text-gray-800 w-full border border-brand-300 rounded px-1 py-0.5 outline-none focus:ring-1 focus:ring-brand-400"
+                          value={docRenameValue}
+                          onChange={e => setDocRenameValue(e.target.value)}
+                          onBlur={() => {
+                            const name = docRenameValue.trim() || docDisplayName || pdfFile?.name || '';
+                            setDocDisplayName(name);
+                            setSubject(name.replace(/\.pdf$/i, ''));
+                            setDocRenaming(false);
+                          }}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                            if (e.key === 'Escape') setDocRenaming(false);
+                          }}
+                        />
+                      ) : (
+                        <p className="text-xs font-semibold text-gray-800 truncate">{docDisplayName || pdfFile.name}</p>
+                      )}
+                      <div className="flex items-center justify-between mt-1">
+                        <p className="text-[11px] text-gray-400">
+                          {previewPageCount > 0 ? `${previewPageCount} page${previewPageCount !== 1 ? 's' : ''}` : '…'}
+                        </p>
+                        <div className="relative" onMouseDown={e => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => setDocMenuOpen(o => !o)}
+                            className="w-6 h-6 flex items-center justify-center rounded hover:bg-gray-100 transition-colors text-gray-400 hover:text-gray-600"
+                          >
+                            <svg viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
+                              <path d="M10 6a2 2 0 110-4 2 2 0 010 4zM10 12a2 2 0 110-4 2 2 0 010 4zM10 18a2 2 0 110-4 2 2 0 010 4z"/>
+                            </svg>
+                          </button>
+                          {docMenuOpen && (
+                            <div className="absolute left-0 bottom-full mb-1 z-20 w-44 bg-white border border-gray-100 rounded-xl shadow-lg py-1 text-left">
+                              <button type="button"
+                                onClick={() => { setDocMenuOpen(false); pdfInputRef.current?.click(); }}
+                                className="w-full flex items-center gap-2.5 px-3 py-2 text-xs text-gray-700 hover:bg-gray-50 transition-colors">
+                                <svg className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                                Replace
+                              </button>
+                              <button type="button"
+                                onClick={handleDocDownload}
+                                className="w-full flex items-center gap-2.5 px-3 py-2 text-xs text-gray-700 hover:bg-gray-50 transition-colors">
+                                <svg className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+                                Download
+                              </button>
+                              <button type="button"
+                                onClick={() => { setDocMenuOpen(false); setDocRenaming(true); setDocRenameValue(docDisplayName || pdfFile?.name || ''); }}
+                                className="w-full flex items-center gap-2.5 px-3 py-2 text-xs text-gray-700 hover:bg-gray-50 transition-colors">
+                                <svg className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                                Rename
+                              </button>
+                              <button type="button"
+                                onClick={() => { setDocMenuOpen(false); if (!pdfFile) return; const url = URL.createObjectURL(pdfFile); setDocBlobUrl(url); setDocViewOpen(true); }}
+                                className="w-full flex items-center gap-2.5 px-3 py-2 text-xs text-gray-700 hover:bg-gray-50 transition-colors">
+                                <svg className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                                View Document
+                              </button>
+                              <div className="h-px bg-gray-100 my-1"/>
+                              <button type="button"
+                                onClick={() => { setDocMenuOpen(false); setPdfFile(null); setPreviewPageCount(0); setDocDisplayName(''); }}
+                                className="w-full flex items-center gap-2.5 px-3 py-2 text-xs text-red-500 hover:bg-red-50 transition-colors">
+                                <svg className="w-3.5 h-3.5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                                Delete
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="font-semibold text-gray-900 truncate text-sm">{pdfFile.name}</p>
-                    <p className="text-xs text-gray-500 mt-0.5">{(pdfFile.size / 1024 / 1024).toFixed(2)} MB</p>
-                  </div>
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    <svg className="w-4 h-4 text-brand-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7"/></svg>
-                    <label htmlFor="pdf-upload" className="text-xs text-brand-600 hover:text-brand-700 font-medium cursor-pointer">Replace</label>
-                  </div>
+
+                  {/* Drop zone — replace file */}
+                  <label htmlFor="pdf-upload" className="flex-1 flex flex-col items-center justify-center border-2 border-dashed border-gray-200 rounded-xl cursor-pointer hover:border-brand-300 hover:bg-brand-50/20 transition-all">
+                    <div className="w-12 h-12 bg-gray-100 rounded-xl flex items-center justify-center mb-3">
+                      <svg className="w-6 h-6 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>
+                      </svg>
+                    </div>
+                    <p className="text-sm text-gray-500 mb-3">Drop your files here or</p>
+                    <span className="px-5 py-2 bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold rounded-lg transition-colors pointer-events-none">
+                      Upload
+                    </span>
+                  </label>
                 </div>
               ) : (
                 <label htmlFor="pdf-upload" className="flex flex-col items-center justify-center border-2 border-dashed border-gray-200 rounded-xl cursor-pointer transition-all duration-200 hover:border-brand-300 hover:bg-brand-50/30 min-h-[180px]">
@@ -720,22 +944,81 @@ export function NewEnvelope() {
         {/* ── Step 2: Recipients ── */}
         {step === 'recipients' && (
           <div className="bg-white rounded-2xl border border-gray-100 shadow-card p-6 space-y-4">
-            <div>
-              <h2 className="font-semibold text-gray-900">Add Recipients</h2>
-              <p className="text-xs text-gray-400 mt-0.5">Recipients sign in the order listed. SES = email verified; AES = phone OTP + ID required.</p>
+            <div className="flex items-start justify-between">
+              <div>
+                <h2 className="font-semibold text-gray-900">Add Recipients</h2>
+                <p className="text-xs text-gray-400 mt-0.5">SES = email verified; AES = phone OTP + ID required.</p>
+              </div>
+              {recipients.length > 1 && (
+                <label className="flex items-center gap-2 cursor-pointer select-none mt-0.5">
+                  <div className="relative">
+                    <input
+                      type="checkbox"
+                      className="sr-only"
+                      checked={signingOrderEnabled}
+                      onChange={e => setSigningOrderEnabled(e.target.checked)}
+                    />
+                    <div className={`w-8 h-4 rounded-full transition-colors ${signingOrderEnabled ? 'bg-brand-600' : 'bg-gray-300'}`}/>
+                    <div className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-white shadow-sm transition-transform ${signingOrderEnabled ? 'translate-x-4' : ''}`}/>
+                  </div>
+                  <span className="text-xs font-semibold text-gray-700">Set signing order</span>
+                </label>
+              )}
             </div>
             {recipients.map((r, i) => {
               const borderColors = ['border-blue-200 bg-blue-50/30', 'border-purple-200 bg-purple-50/30', 'border-orange-200 bg-orange-50/30', 'border-pink-200 bg-pink-50/30'];
               return (
-                <div key={i} className={`rounded-xl p-4 space-y-3 border-2 ${borderColors[i % borderColors.length]}`}>
+                <div key={i} className="flex items-start gap-3">
+                  {/* Editable order number — only when signing order is enabled */}
+                  {signingOrderEnabled && (
+                    <div className="flex-shrink-0 pt-1" title="Click to set signing order">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        className="w-10 h-10 border-2 border-gray-300 rounded-lg text-center text-sm font-bold text-gray-700 bg-white shadow-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-500/20 cursor-text transition-colors"
+                        value={draftOrders[i] !== undefined ? draftOrders[i] : String(i + 1)}
+                        onChange={e => setDraftOrders(d => ({ ...d, [i]: e.target.value }))}
+                        onBlur={() => {
+                          const raw = draftOrders[i];
+                          if (raw !== undefined) {
+                            const num = parseInt(raw, 10);
+                            if (!isNaN(num) && num >= 1 && num <= recipients.length) {
+                              reorderByNumber(i, num);
+                            }
+                            setDraftOrders(d => { const next = { ...d }; delete next[i]; return next; });
+                          }
+                        }}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                          if (e.key === 'Escape') {
+                            setDraftOrders(d => { const next = { ...d }; delete next[i]; return next; });
+                            (e.target as HTMLInputElement).blur();
+                          }
+                        }}
+                      />
+                    </div>
+                  )}
+                <div className={`flex-1 rounded-xl p-4 space-y-3 border-2 ${borderColors[i % borderColors.length]}`}>
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <span className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold border ${RECIPIENT_BADGE_COLORS[i % RECIPIENT_BADGE_COLORS.length]}`}>{i + 1}</span>
                       <span className="text-sm font-semibold text-gray-700">Recipient {i + 1}</span>
+                      <button
+                        type="button"
+                        onClick={() => setRecipients(rs => rs.map((x, ri) => ri === i ? { ...x, recipient_type: x.recipient_type === 'CC' ? 'SIGNER' : 'CC' } : x))}
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border transition-colors ${r.recipient_type === 'CC' ? 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100' : 'bg-blue-50 text-blue-600 border-blue-200 hover:bg-blue-100'}`}>
+                        {r.recipient_type === 'CC' ? 'CC Observer' : 'Signer'}
+                      </button>
                     </div>
                     {recipients.length > 1 && (
                       <button className="text-xs text-red-400 hover:text-red-600 font-medium transition-colors"
-                        onClick={() => setRecipients(rs => rs.filter((_, ri) => ri !== i))}>Remove</button>
+                        onClick={() => {
+                          setRecipients(rs => {
+                            const next = rs.filter((_, ri) => ri !== i).map((r, idx) => ({ ...r, order_index: idx + 1 }));
+                            if (next.length <= 1) setSigningOrderEnabled(false);
+                            return next;
+                          });
+                        }}>Remove</button>
                     )}
                   </div>
                   <div className="grid grid-cols-2 gap-3">
@@ -750,15 +1033,34 @@ export function NewEnvelope() {
                         value={r.email} onChange={e => setRecipients(rs => rs.map((x, ri) => ri === i ? { ...x, email: e.target.value } : x))}/>
                     </div>
                   </div>
+                  {r.recipient_type === 'SIGNER' && (
+                    <div>
+                      <label className="label">Auth Level</label>
+                      <select className="input" value={r.auth_required}
+                        onChange={e => setRecipients(rs => rs.map((x, ri) => ri === i ? { ...x, auth_required: e.target.value as 'SES' | 'AES' } : x))}>
+                        <option value="SES">SES — Email verified only</option>
+                        <option value="AES">AES — Phone OTP + Gov ID required</option>
+                      </select>
+                    </div>
+                  )}
+                  {r.recipient_type === 'CC' && (
+                    <div className="flex items-center gap-2 p-2 bg-amber-50/60 rounded-lg border border-amber-100">
+                      <svg className="w-3.5 h-3.5 text-amber-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                      <p className="text-[11px] text-amber-700">CC recipients receive a copy of the completed document but are not asked to sign.</p>
+                    </div>
+                  )}
+                </div>
                 </div>
               );
             })}
             <button className="w-full py-2.5 rounded-xl border-2 border-dashed border-gray-200 hover:border-brand-300 hover:bg-brand-50/30 text-sm font-medium text-gray-500 hover:text-brand-600 transition-all duration-200"
-              onClick={() => setRecipients(rs => [...rs, { email: '', full_name: '', order_index: rs.length + 1, auth_required: 'AES' }])}>
+              onClick={() => setRecipients(rs => [...rs, { email: '', full_name: '', order_index: rs.length + 1, auth_required: 'AES', recipient_type: 'SIGNER' }])}>
               + Add Another Recipient
             </button>
             <div className="flex gap-3 pt-1">
-              <button className="btn-secondary" onClick={() => setStep('upload')}>Back</button>
+              <button className="btn-secondary" onClick={() => resumeId ? navigate('/dashboard') : setStep('upload')}>
+                {resumeId ? 'Cancel' : 'Back'}
+              </button>
               <button className="btn-primary flex-1" onClick={handleSaveRecipients} disabled={loading}>
                 {loading ? 'Saving…' : 'Save & Place Fields'}
               </button>
@@ -828,7 +1130,30 @@ export function NewEnvelope() {
                 <button className="text-xs text-brand-600 hover:text-brand-700 font-medium transition-colors" onClick={() => setStep('fields')}>Edit ←</button>
               </div>
               <div className="px-4 py-3 bg-white">
-                <p className="text-sm font-medium text-gray-800">{fields.length} field{fields.length !== 1 ? 's' : ''} placed across {recipients.length} recipient{recipients.length !== 1 ? 's' : ''}</p>
+                {fields.length > 0 ? (
+                  <p className="text-sm font-medium text-gray-800">{fields.length} field{fields.length !== 1 ? 's' : ''} placed across {recipients.length} recipient{recipients.length !== 1 ? 's' : ''}</p>
+                ) : resumeId ? (
+                  <p className="text-sm text-gray-500">Fields already configured — click <span className="font-medium text-brand-600">Edit ←</span> to modify them.</p>
+                ) : (
+                  <p className="text-sm text-gray-400">No fields placed yet — click Edit ← to place fields.</p>
+                )}
+              </div>
+            </div>
+
+            {/* Signing deadline */}
+            <div className="rounded-xl border border-gray-100 overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-gray-100 bg-white">
+                <span className="text-xs font-semibold text-gray-700">Signing Deadline <span className="text-gray-400 font-normal">(optional)</span></span>
+              </div>
+              <div className="px-4 py-3 bg-white">
+                <input
+                  type="datetime-local"
+                  className="input"
+                  value={deadline}
+                  min={new Date(Date.now() + 60_000).toISOString().slice(0, 16)}
+                  onChange={e => setDeadline(e.target.value)}
+                />
+                <p className="text-[11px] text-gray-400 mt-1.5">If set, the envelope is auto-voided when this deadline passes.</p>
               </div>
             </div>
 
@@ -837,6 +1162,20 @@ export function NewEnvelope() {
               <span>Each recipient will receive a unique signing link by email. <strong>This cannot be undone</strong> after sending.</span>
             </div>
 
+            {user?.team_id && (
+              <label className="flex items-start gap-3 p-3 rounded-xl border border-gray-200 cursor-pointer hover:bg-gray-50 transition-colors select-none">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 w-4 h-4 rounded accent-brand-600 cursor-pointer flex-shrink-0"
+                  checked={shareWithTeam}
+                  onChange={e => setShareWithTeam(e.target.checked)}
+                />
+                <div>
+                  <p className="text-sm font-medium text-gray-800">Share with my team</p>
+                  <p className="text-xs text-gray-400 mt-0.5">Teammates in your organisation can see this document in their Team tab</p>
+                </div>
+              </label>
+            )}
             <div className="flex gap-3 pt-1">
               <button className="btn-secondary" onClick={() => setStep('fields')}>Back</button>
               <button className="btn-primary flex-1 justify-center" onClick={handleSend} disabled={loading}>
@@ -854,12 +1193,29 @@ export function NewEnvelope() {
         )}
       </div>
 
-      {captureModalOpen && pendingFieldRef.current && (
-        <SignatureCaptureModal
-          fieldType={pendingFieldRef.current.field_type as 'signature' | 'initials'}
-          onConfirm={handleCaptureConfirm}
-          onCancel={handleCaptureCancel}
-        />
+      {docViewOpen && docBlobUrl && (
+        <div
+          className="fixed inset-0 z-[100] bg-black/80 flex flex-col"
+          onClick={() => { setDocViewOpen(false); URL.revokeObjectURL(docBlobUrl); setDocBlobUrl(null); }}
+        >
+          <div
+            className="flex items-center justify-between px-4 py-2.5 bg-gray-900 text-white flex-shrink-0"
+            onClick={e => e.stopPropagation()}
+          >
+            <span className="text-sm font-medium truncate">{docDisplayName || pdfFile?.name}</span>
+            <button
+              onClick={() => { setDocViewOpen(false); URL.revokeObjectURL(docBlobUrl); setDocBlobUrl(null); }}
+              className="text-gray-300 hover:text-white transition-colors ml-4 flex-shrink-0"
+            >
+              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+          </div>
+          <iframe
+            src={docBlobUrl}
+            className="flex-1 w-full border-0"
+            onClick={(e: React.MouseEvent) => e.stopPropagation()}
+          />
+        </div>
       )}
     </Layout>
   );

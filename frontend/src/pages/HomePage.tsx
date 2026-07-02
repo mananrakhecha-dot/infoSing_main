@@ -139,7 +139,8 @@ export default function HomePage() {
   const firstName = user?.full_name?.split(' ')[0] ?? 'there';
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-  const needsVerify = user?.identity_level !== 'AES';
+  // Only NONE users are blocked — SES is sufficient to sign & send
+  const needsVerify = !user?.identity_level || user.identity_level === 'NONE';
 
   return (
     <Layout>
@@ -194,7 +195,7 @@ export default function HomePage() {
               style={{ color: 'rgba(255,255,255,0.72)' }}
             >
               {needsVerify
-                ? 'Verify your identity to start signing documents'
+                ? 'Verify your email to start signing documents'
                 : `You have ${stats.pending} document${stats.pending !== 1 ? 's' : ''} awaiting signatures`}
             </motion.p>
 
@@ -279,7 +280,7 @@ export default function HomePage() {
               ctaText="Start signing"
               ctaColor="text-brand-600 hover:text-brand-700"
               onClick={() => navigate(needsVerify ? '/verify-identity' : '/sign-document')}
-              badge={needsVerify ? { text: 'AES required', color: 'bg-amber-50 text-amber-600 border border-amber-100' } : null}
+              badge={needsVerify ? { text: 'Verify email first', color: 'bg-amber-50 text-amber-600 border border-amber-100' } : null}
             />
             <QuickActionCard
               delay={0.46}
@@ -289,8 +290,8 @@ export default function HomePage() {
               icon={<svg xmlns="http://www.w3.org/2000/svg" className="w-6 h-6 text-blue-600" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" d="M21.75 6.75v10.5a2.25 2.25 0 01-2.25 2.25h-15a2.25 2.25 0 01-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25m19.5 0v.243a2.25 2.25 0 01-1.07 1.916l-7.5 4.615a2.25 2.25 0 01-2.36 0L3.32 8.91a2.25 2.25 0 01-1.07-1.916V6.75" /></svg>}
               ctaText="New envelope"
               ctaColor="text-blue-600 hover:text-blue-700"
-              onClick={() => navigate(needsVerify ? '/verify-identity' : '/envelopes/new')}
-              badge={needsVerify ? { text: 'AES required', color: 'bg-amber-50 text-amber-600 border border-amber-100' } : null}
+              onClick={() => navigate('/envelopes/new')}
+              badge={null}
             />
           </div>
 
