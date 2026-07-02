@@ -4,3 +4,5 @@ dist/
 uploads/
 ca-store/*.enc
 cookies.txt
+logs
+ca-store/*.pem
